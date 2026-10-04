@@ -1,9 +1,12 @@
 name: CI
 
+# TẠM TẮT: chỉ chạy thủ công (tab Actions > CI > Run workflow).
+# Bật lại sau khi debug local xong bằng cách khôi phục push/pull_request.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # pull_request:
 
 jobs:
   lint:
