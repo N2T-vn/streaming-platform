@@ -1,0 +1,71 @@
+# Hạ tầng local – Phase 1: Kafka + Kafka UI + init
+# Lưu trữ (lakehouse) nằm trên Amazon S3, không chạy trong compose. Xem docs/architecture.md.
+# Chạy từ thư mục gốc repo: make up
+# Các port chỉ mở trên BIND_IP (mặc định 127.0.0.1) để máy khác trong cùng mạng không truy cập được.
+
+services:
+  # ---------------------------------------------------------------------------
+  # Kafka (KRaft, 1 node đóng cả vai broker và controller)
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:${KAFKA_VERSION}
+    hostname: kafka
+    ports:
+      - "${BIND_IP}:${KAFKA_EXTERNAL_PORT}:9092"   # cho client chạy trên máy host
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+      # INTERNAL: container khác gọi vào qua kafka:29092
+      # EXTERNAL: máy host gọi vào qua localhost:<KAFKA_EXTERNAL_PORT>
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # 1 node nên replication factor phải là 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topic chỉ được tạo qua kafka-init, tránh tạo nhầm do gõ sai tên
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  kafka-init:
+    image: apache/kafka:${KAFKA_VERSION}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVER: kafka:29092
+      TOPICS: ${TOPICS}
+      TOPIC_RETENTION_MS: ${TOPIC_RETENTION_MS}
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
+    restart: "no"
+
+  kafka-ui:
+    # Bản fork được duy trì của provectus/kafka-ui. Nên cố định tag sau khi chạy ổn.
+    image: kafbat/kafka-ui:${KAFKA_UI_VERSION}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${BIND_IP}:${KAFKA_UI_PORT}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+volumes:
+  kafka-data:

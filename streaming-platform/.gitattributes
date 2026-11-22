@@ -1,0 +1,6 @@
+# Script chạy trong container Linux phải giữ LF, kể cả khi clone trên Windows
+*.sh          text eol=lf
+Makefile      text eol=lf
+.env.example  text eol=lf
+*.yml         text eol=lf
+*.yaml        text eol=lf

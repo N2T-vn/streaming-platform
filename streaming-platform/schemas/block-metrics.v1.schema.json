@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/sesame/schemas/block-metrics.v1.json",
+  "title": "block-metrics v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "block_id",
+    "farm_id",
+    "window_start",
+    "window_end",
+    "valid_count",
+    "invalid_count",
+    "days_after_sowing",
+    "crop_stage",
+    "moisture_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "block_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}-B\\d{2}$"
+    },
+    "farm_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}$"
+    },
+    "window_start": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "window_end": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "soil_moisture_avg": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "soil_moisture_min": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "soil_moisture_max": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "soil_temp_avg": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "soil_ec_avg": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "air_temp_avg": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "rain_sum_mm": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "valid_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "invalid_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "days_after_sowing": {
+      "type": "integer"
+    },
+    "crop_stage": {
+      "enum": [
+        "pre_sowing",
+        "germination",
+        "vegetative",
+        "flowering",
+        "capsule",
+        "ripening",
+        "harvested"
+      ]
+    },
+    "moisture_status": {
+      "enum": [
+        "waterlogged",
+        "optimal",
+        "dry",
+        "critical_dry",
+        "unknown"
+      ]
+    }
+  }
+}

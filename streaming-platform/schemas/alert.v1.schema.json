@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/sesame/schemas/alert.v1.json",
+  "title": "alerts v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "alert_id",
+    "block_id",
+    "farm_id",
+    "alert_type",
+    "severity",
+    "detected_at",
+    "message"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "alert_id": {
+      "type": "string"
+    },
+    "block_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}-B\\d{2}$"
+    },
+    "farm_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}$"
+    },
+    "alert_type": {
+      "enum": [
+        "waterlogging",
+        "drought_at_flowering",
+        "sensor_stuck",
+        "node_offline",
+        "low_battery",
+        "pest_outbreak",
+        "missing_activity",
+        "late_diary"
+      ]
+    },
+    "severity": {
+      "enum": [
+        "info",
+        "warning",
+        "critical"
+      ]
+    },
+    "detected_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "message": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "object"
+    }
+  }
+}

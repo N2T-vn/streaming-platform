@@ -1,0 +1,131 @@
+{
+  "_note": "Theo Quy trình kỹ thuật canh tác mè đen 2 vỏ Bình Thuận. day_offset tính theo ngày so với ngày gieo.",
+  "protocol_version": "BT-2V-1.0",
+  "activities": [
+    {
+      "activity_type": "land_prep",
+      "day_offset": -3,
+      "required": true,
+      "recommended": {
+        "plow_depth_cm": 15,
+        "bed_height_cm": [
+          15,
+          20
+        ]
+      }
+    },
+    {
+      "activity_type": "basal_fertilizing",
+      "day_offset": -1,
+      "required": true,
+      "recommended": {
+        "lime_kg_ha": 300,
+        "organic_kg_ha": 1000,
+        "products": [
+          {
+            "name": "Super lân",
+            "amount_kg_ha": 375
+          },
+          {
+            "name": "Urê",
+            "amount_kg_ha": 87
+          },
+          {
+            "name": "KCl",
+            "amount_kg_ha": 33
+          }
+        ]
+      }
+    },
+    {
+      "activity_type": "sowing",
+      "day_offset": 0,
+      "required": true,
+      "recommended": {
+        "method": "row",
+        "seed_rate_kg_ha": 3,
+        "row_spacing_cm": 60,
+        "plant_spacing_cm": 15
+      }
+    },
+    {
+      "activity_type": "thinning",
+      "day_offset": 10,
+      "required": true,
+      "recommended": {
+        "plants_per_hill": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "activity_type": "top_dressing",
+      "round": 1,
+      "day_offset": 15,
+      "tolerance_days": 3,
+      "required": true,
+      "recommended": {
+        "products": [
+          {
+            "name": "Urê",
+            "amount_kg_ha": 87
+          },
+          {
+            "name": "KCl",
+            "amount_kg_ha": 33
+          }
+        ]
+      }
+    },
+    {
+      "activity_type": "weeding",
+      "day_offset": 15,
+      "required": true
+    },
+    {
+      "activity_type": "top_dressing",
+      "round": 2,
+      "day_offset": 25,
+      "tolerance_days": 3,
+      "required": true,
+      "recommended": {
+        "products": [
+          {
+            "name": "Urê",
+            "amount_kg_ha": 86
+          },
+          {
+            "name": "KCl",
+            "amount_kg_ha": 34
+          }
+        ]
+      }
+    },
+    {
+      "activity_type": "weeding",
+      "day_offset": 25,
+      "required": true
+    },
+    {
+      "activity_type": "pest_scouting",
+      "day_offset": "every_7_days",
+      "required": true
+    },
+    {
+      "activity_type": "irrigation",
+      "day_offset": "as_needed",
+      "required": false,
+      "note": "Bắt buộc không để hạn trong giai đoạn ra hoa"
+    },
+    {
+      "activity_type": "harvest",
+      "day_offset": "when_2_3_capsules_yellow",
+      "required": true,
+      "quality_standard": {
+        "grain_moisture_pct_max": 7,
+        "impurity_pct_max": 1
+      }
+    }
+  ]
+}

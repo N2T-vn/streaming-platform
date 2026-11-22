@@ -1,0 +1,101 @@
+{
+  "_note": "Số liệu giống theo 'Tổng hợp các giống mè tại Việt Nam (2026)'. Mốc giai đoạn (stages) là giả định cho dữ liệu mô phỏng, nhóm AI có thể hiệu chỉnh.",
+  "varieties": [
+    {
+      "code": "DH-1",
+      "name": "Mè đen ĐH-1",
+      "seed_color": "black",
+      "origin": "IAS – Viện KHKT Nông nghiệp miền Nam",
+      "growth_days": [
+        70,
+        75
+      ],
+      "yield_t_ha": {
+        "alluvial": [
+          1.75,
+          2.0
+        ],
+        "grey_soil": [
+          1.25,
+          1.25
+        ]
+      },
+      "oil_content_pct": 48.8,
+      "stages": [
+        {
+          "stage": "germination",
+          "from_das": 0,
+          "to_das": 7
+        },
+        {
+          "stage": "vegetative",
+          "from_das": 8,
+          "to_das": 30
+        },
+        {
+          "stage": "flowering",
+          "from_das": 31,
+          "to_das": 50
+        },
+        {
+          "stage": "capsule",
+          "from_das": 51,
+          "to_das": 64
+        },
+        {
+          "stage": "ripening",
+          "from_das": 65,
+          "to_das": 73
+        }
+      ]
+    },
+    {
+      "code": "HLVD-78",
+      "name": "Mè đen HLVĐ.78",
+      "seed_color": "black",
+      "origin": "ASISOV – Viện KHKT Nông nghiệp Duyên hải Nam Trung Bộ",
+      "growth_days": [
+        78,
+        80
+      ],
+      "yield_t_ha": {
+        "after_rice_mekong": [
+          1.517,
+          1.524
+        ],
+        "general": [
+          1.51,
+          1.6
+        ]
+      },
+      "oil_content_pct": 53.5,
+      "stages": [
+        {
+          "stage": "germination",
+          "from_das": 0,
+          "to_das": 7
+        },
+        {
+          "stage": "vegetative",
+          "from_das": 8,
+          "to_das": 33
+        },
+        {
+          "stage": "flowering",
+          "from_das": 34,
+          "to_das": 54
+        },
+        {
+          "stage": "capsule",
+          "from_das": 55,
+          "to_das": 69
+        },
+        {
+          "stage": "ripening",
+          "from_das": 70,
+          "to_das": 79
+        }
+      ]
+    }
+  ]
+}

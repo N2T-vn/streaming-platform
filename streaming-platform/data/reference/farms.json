@@ -1,0 +1,38 @@
+{
+  "_note": "Tọa độ gần đúng, phục vụ mô phỏng.",
+  "farms": [
+    {
+      "farm_id": "DT-TMU-01",
+      "name": "HTX mè Tháp Mười",
+      "owner": "HTX Nông nghiệp Tháp Mười",
+      "province": "Đồng Tháp",
+      "district": "Tháp Mười",
+      "lat": 10.551,
+      "lon": 105.833,
+      "station_id": "WS-DT-TMU-01",
+      "soil_type": "alluvial"
+    },
+    {
+      "farm_id": "DT-CLA-02",
+      "name": "Tổ hợp tác mè Cao Lãnh",
+      "owner": "THT Mỹ Hiệp",
+      "province": "Đồng Tháp",
+      "district": "Cao Lãnh",
+      "lat": 10.462,
+      "lon": 105.632,
+      "station_id": "WS-DT-CLA-02",
+      "soil_type": "alluvial"
+    },
+    {
+      "farm_id": "DT-LVO-03",
+      "name": "Liên kết mè Lấp Vò",
+      "owner": "THT Lấp Vò",
+      "province": "Đồng Tháp",
+      "district": "Lấp Vò",
+      "lat": 10.36,
+      "lon": 105.521,
+      "station_id": "WS-DT-LVO-03",
+      "soil_type": "sandy_loam"
+    }
+  ]
+}

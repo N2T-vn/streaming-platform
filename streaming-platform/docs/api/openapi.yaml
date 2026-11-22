@@ -1,0 +1,482 @@
+openapi: 3.1.0
+info:
+  title: Sesame Streaming Platform – Backend API (DRAFT)
+  version: 0.1.0-draft
+  description: |
+    **DRAFT – chưa triển khai, chưa đồng bộ hoàn toàn với docs/api-contracts.md.**
+    Còn thiếu: /auth/*, /me, quản lý trang trại, xác thực Bearer; `/agent/ask` sẽ đổi thành `/chat`
+    và `sources` (SQL) đổi thành `tool_calls` theo docs/ai-query-contract.md. Phụ trách đồng bộ: FullStack.
+    API cho dashboard. Phụ trách: FullStack, review bởi Cloud/DevOps.
+    - Dữ liệu lịch sử đọc từ lakehouse (Delta Lake trên S3) qua DuckDB.
+    - Dữ liệu thời gian thực đi qua WebSocket `/ws/stream`, xem `websocket.md`.
+    - Mọi thời gian theo ISO 8601 với múi giờ +07:00 và là **thời gian mô phỏng**
+      (xem `GET /api/v1/clock`).
+servers:
+  - url: http://localhost:8000
+    description: Môi trường local (Phase 1)
+tags:
+  - name: system
+  - name: catalog
+  - name: metrics
+  - name: alerts
+  - name: agent
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [system]
+      summary: Kiểm tra backend và các kết nối phụ thuộc
+      operationId: getHealth
+      responses:
+        "200":
+          description: Trạng thái
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/v1/clock:
+    get:
+      tags: [system]
+      summary: Đồng hồ mô phỏng – thời gian sự kiện mới nhất đã xử lý ở Gold
+      operationId: getClock
+      responses:
+        "200":
+          description: Thời gian mô phỏng hiện tại
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Clock" }
+
+  /api/v1/overview:
+    get:
+      tags: [metrics]
+      summary: Số liệu tổng quan vùng trồng tại thời điểm mô phỏng hiện tại
+      operationId: getOverview
+      parameters:
+        - $ref: "#/components/parameters/FarmIdQuery"
+      responses:
+        "200":
+          description: Tổng quan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Overview" }
+
+  /api/v1/farms:
+    get:
+      tags: [catalog]
+      summary: Danh sách nông trại
+      operationId: listFarms
+      responses:
+        "200":
+          description: Danh sách nông trại
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Farm" }
+
+  /api/v1/farms/{farm_id}/blocks:
+    get:
+      tags: [catalog]
+      summary: Danh sách ô trồng của một nông trại, kèm trạng thái hiện tại
+      operationId: listBlocks
+      parameters:
+        - $ref: "#/components/parameters/FarmIdPath"
+      responses:
+        "200":
+          description: Danh sách ô
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BlockSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/blocks/{block_id}:
+    get:
+      tags: [catalog]
+      summary: Chi tiết một ô trồng
+      operationId: getBlock
+      parameters:
+        - $ref: "#/components/parameters/BlockIdPath"
+      responses:
+        "200":
+          description: Chi tiết ô
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BlockDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/blocks/{block_id}/metrics:
+    get:
+      tags: [metrics]
+      summary: Chuỗi chỉ số của một ô theo giờ hoặc theo ngày
+      operationId: getBlockMetrics
+      parameters:
+        - $ref: "#/components/parameters/BlockIdPath"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: resolution
+          in: query
+          schema: { type: string, enum: [1h, 1d], default: 1h }
+      responses:
+        "200":
+          description: Chuỗi chỉ số, sắp theo thời gian tăng dần
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [block_id, resolution, points]
+                properties:
+                  block_id: { type: string }
+                  resolution: { type: string, enum: [1h, 1d] }
+                  points:
+                    type: array
+                    items: { $ref: "#/components/schemas/MetricPoint" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/blocks/{block_id}/activities:
+    get:
+      tags: [metrics]
+      summary: Nhật ký canh tác của một ô
+      operationId: getBlockActivities
+      parameters:
+        - $ref: "#/components/parameters/BlockIdPath"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+      responses:
+        "200":
+          description: Danh sách hoạt động, mới nhất trước
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Activity" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/farms/{farm_id}/weather:
+    get:
+      tags: [metrics]
+      summary: Thời tiết theo ngày của trạm thuộc nông trại
+      operationId: getFarmWeather
+      parameters:
+        - $ref: "#/components/parameters/FarmIdPath"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+      responses:
+        "200":
+          description: Thời tiết theo ngày
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WeatherDay" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/alerts:
+    get:
+      tags: [alerts]
+      summary: Danh sách cảnh báo, mới nhất trước
+      operationId: listAlerts
+      parameters:
+        - $ref: "#/components/parameters/FarmIdQuery"
+        - name: block_id
+          in: query
+          schema: { type: string }
+        - name: severity
+          in: query
+          schema: { type: string, enum: [info, warning, critical] }
+        - name: alert_type
+          in: query
+          schema: { $ref: "#/components/schemas/AlertType" }
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: Danh sách cảnh báo
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Alert" }
+
+  /api/v1/agent/ask:
+    post:
+      tags: [agent]
+      summary: Gửi câu hỏi cho AI agent
+      description: Backend chuyển tiếp tới service AI agent theo `ai-query-contract.md`. Thời gian chờ tối đa 30 giây.
+      operationId: askAgent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskRequest" }
+      responses:
+        "200":
+          description: Câu trả lời
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AskResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "504":
+          description: Agent không trả lời kịp
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+components:
+  parameters:
+    FarmIdPath:
+      name: farm_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Z]{2}-[A-Z]{3}-\\d{2}$", examples: [DT-TMU-01] }
+    FarmIdQuery:
+      name: farm_id
+      in: query
+      schema: { type: string, pattern: "^[A-Z]{2}-[A-Z]{3}-\\d{2}$" }
+    BlockIdPath:
+      name: block_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Z]{2}-[A-Z]{3}-\\d{2}-B\\d{2}$", examples: [DT-TMU-01-B03] }
+    From:
+      name: from
+      in: query
+      description: Mặc định 7 ngày trước đồng hồ mô phỏng
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Mặc định bằng đồng hồ mô phỏng
+      schema: { type: string, format: date-time }
+
+  responses:
+    BadRequest:
+      description: Tham số không hợp lệ
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Không tìm thấy
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, examples: [block_not_found] }
+        message: { type: string }
+
+    Health:
+      type: object
+      required: [status, dependencies]
+      properties:
+        status: { type: string, enum: [ok, degraded, down] }
+        dependencies:
+          type: object
+          properties:
+            kafka: { type: string, enum: [ok, down] }
+            lakehouse: { type: string, enum: [ok, down] }
+            agent: { type: string, enum: [ok, down] }
+
+    Clock:
+      type: object
+      required: [sim_time]
+      properties:
+        sim_time:
+          type: [string, "null"]
+          format: date-time
+          description: Thời gian sự kiện lớn nhất trong gold.block_metrics; null khi chưa có dữ liệu
+        season_id: { type: string, examples: [DX-2025-2026] }
+
+    Status:
+      type: string
+      description: Trạng thái tổng hợp của ô
+      enum: [healthy, attention, risk, no_data]
+
+    CropStage:
+      type: string
+      enum: [pre_sowing, germination, vegetative, flowering, capsule, ripening, harvested]
+
+    MoistureStatus:
+      type: string
+      enum: [waterlogged, optimal, dry, critical_dry, unknown]
+
+    AlertType:
+      type: string
+      enum: [waterlogging, drought_at_flowering, sensor_stuck, node_offline, low_battery, pest_outbreak, missing_activity, late_diary]
+
+    Overview:
+      type: object
+      required: [sim_time, farms, blocks, area_ha, status_counts, stage_counts, open_alerts]
+      properties:
+        sim_time: { type: string, format: date-time }
+        farms: { type: integer }
+        blocks: { type: integer }
+        area_ha: { type: number }
+        status_counts:
+          type: object
+          additionalProperties: { type: integer }
+          description: Số ô theo Status
+        stage_counts:
+          type: object
+          additionalProperties: { type: integer }
+          description: Số ô theo CropStage
+        open_alerts:
+          type: object
+          properties:
+            info: { type: integer }
+            warning: { type: integer }
+            critical: { type: integer }
+        diary_completeness_pct:
+          type: number
+          description: Tỉ lệ hoạt động bắt buộc đã ghi nhật ký đúng hạn
+
+    Farm:
+      type: object
+      required: [farm_id, name, province, district, lat, lon, block_count]
+      properties:
+        farm_id: { type: string }
+        name: { type: string }
+        owner: { type: string }
+        province: { type: string }
+        district: { type: string }
+        lat: { type: number }
+        lon: { type: number }
+        block_count: { type: integer }
+        area_ha: { type: number }
+        status: { $ref: "#/components/schemas/Status" }
+
+    BlockSummary:
+      type: object
+      required: [block_id, farm_id, area_ha, variety_code, status, crop_stage]
+      properties:
+        block_id: { type: string }
+        farm_id: { type: string }
+        name: { type: string }
+        area_ha: { type: number }
+        variety_code: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        crop_stage: { $ref: "#/components/schemas/CropStage" }
+        days_after_sowing: { type: integer }
+        moisture_status: { $ref: "#/components/schemas/MoistureStatus" }
+        soil_moisture_pct:
+          type: [number, "null"]
+          description: Trung bình giờ gần nhất
+        last_reading_at: { type: [string, "null"], format: date-time }
+        open_alert_count: { type: integer }
+
+    BlockDetail:
+      allOf:
+        - $ref: "#/components/schemas/BlockSummary"
+        - type: object
+          properties:
+            sowing_date: { type: string, format: date }
+            soil_type: { type: string }
+            field_capacity_pct: { type: number }
+            wilting_point_pct: { type: number }
+            drainage: { type: string, enum: [good, poor] }
+            node_id: { type: string }
+            battery_v: { type: [number, "null"] }
+
+    MetricPoint:
+      type: object
+      required: [window_start, window_end]
+      properties:
+        window_start: { type: string, format: date-time }
+        window_end: { type: string, format: date-time }
+        soil_moisture_avg: { type: [number, "null"] }
+        soil_moisture_min: { type: [number, "null"] }
+        soil_moisture_max: { type: [number, "null"] }
+        soil_temp_avg: { type: [number, "null"] }
+        soil_ec_avg: { type: [number, "null"] }
+        air_temp_avg: { type: [number, "null"] }
+        rain_sum_mm: { type: [number, "null"] }
+        valid_count: { type: integer }
+        invalid_count: { type: integer }
+        moisture_status: { $ref: "#/components/schemas/MoistureStatus" }
+
+    Activity:
+      type: object
+      required: [activity_id, block_id, activity_type, performed_at, recorded_at]
+      properties:
+        activity_id: { type: string }
+        block_id: { type: string }
+        activity_type: { type: string }
+        performed_at: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        recording_delay_days: { type: number }
+        actor_id: { type: string }
+        details: { type: object }
+        note: { type: string }
+
+    WeatherDay:
+      type: object
+      required: [date]
+      properties:
+        date: { type: string, format: date }
+        temp_max_c: { type: [number, "null"] }
+        temp_min_c: { type: [number, "null"] }
+        rain_sum_mm: { type: [number, "null"] }
+        et0_mm: { type: [number, "null"] }
+        solar_rad_avg_wm2: { type: [number, "null"] }
+
+    Alert:
+      type: object
+      description: Cùng cấu trúc với schemas/alert.v1.schema.json
+      required: [alert_id, block_id, farm_id, alert_type, severity, detected_at, message]
+      properties:
+        alert_id: { type: string }
+        block_id: { type: string }
+        farm_id: { type: string }
+        alert_type: { $ref: "#/components/schemas/AlertType" }
+        severity: { type: string, enum: [info, warning, critical] }
+        detected_at: { type: string, format: date-time }
+        message: { type: string }
+        evidence: { type: object }
+
+    AskRequest:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 1000 }
+        conversation_id:
+          type: [string, "null"]
+          description: Gửi lại id của lượt trước để hỏi tiếp trong cùng ngữ cảnh
+        farm_id:
+          type: [string, "null"]
+          description: Ngữ cảnh nông trại đang xem trên dashboard (nếu có)
+        block_id:
+          type: [string, "null"]
+
+    AskResponse:
+      type: object
+      required: [answer, conversation_id, as_of, sources]
+      properties:
+        answer: { type: string, description: Câu trả lời tiếng Việt, dạng Markdown }
+        conversation_id: { type: string }
+        as_of:
+          type: string
+          format: date-time
+          description: Đồng hồ mô phỏng tại thời điểm trả lời
+        sources:
+          type: array
+          description: Các truy vấn agent đã chạy để trả lời
+          items:
+            type: object
+            required: [table, sql]
+            properties:
+              table: { type: string, examples: [gold.daily_block_summary] }
+              sql: { type: string }
+              row_count: { type: integer }
+        status:
+          type: string
+          enum: [answered, no_data, out_of_scope]
+          default: answered

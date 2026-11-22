@@ -1,0 +1,561 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/sesame/schemas/farm-activity.v1.json",
+  "title": "farm-activities v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "activity_id",
+    "farm_id",
+    "block_id",
+    "activity_type",
+    "performed_at",
+    "recorded_at",
+    "actor_id",
+    "details"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sent_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "activity_id": {
+      "type": "string"
+    },
+    "farm_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}$"
+    },
+    "block_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}-B\\d{2}$"
+    },
+    "activity_type": {
+      "enum": [
+        "land_prep",
+        "basal_fertilizing",
+        "sowing",
+        "thinning",
+        "top_dressing",
+        "irrigation",
+        "weeding",
+        "pest_scouting",
+        "spraying",
+        "soil_test",
+        "harvest"
+      ]
+    },
+    "performed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "actor_id": {
+      "type": "string"
+    },
+    "details": {
+      "type": "object"
+    },
+    "note": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "land_prep"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "plow_depth_cm"
+            ],
+            "properties": {
+              "plow_depth_cm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "bed_height_cm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "basal_fertilizing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "products"
+            ],
+            "properties": {
+              "products": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "amount_kg_ha"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "amount_kg_ha": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "n_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "p2o5_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "k2o_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "lime_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "organic_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "sowing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "variety_code",
+              "seed_lot",
+              "method",
+              "seed_rate_kg_ha"
+            ],
+            "properties": {
+              "variety_code": {
+                "type": "string"
+              },
+              "seed_lot": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "row",
+                  "broadcast"
+                ]
+              },
+              "seed_rate_kg_ha": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "row_spacing_cm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200
+              },
+              "plant_spacing_cm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "thinning"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "plants_per_hill"
+            ],
+            "properties": {
+              "plants_per_hill": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "density_plants_m2": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "top_dressing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "round",
+              "products"
+            ],
+            "properties": {
+              "round": {
+                "enum": [
+                  1,
+                  2
+                ]
+              },
+              "products": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "amount_kg_ha"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "amount_kg_ha": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "n_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "k2o_kg_ha": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "irrigation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "method",
+              "water_mm"
+            ],
+            "properties": {
+              "method": {
+                "enum": [
+                  "sprinkler",
+                  "furrow"
+                ]
+              },
+              "water_mm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "weeding"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "method"
+            ],
+            "properties": {
+              "method": {
+                "enum": [
+                  "manual",
+                  "tool",
+                  "herbicide"
+                ]
+              },
+              "herbicide": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "pest_scouting"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pest",
+              "disease",
+              "severity"
+            ],
+            "properties": {
+              "pest": {
+                "enum": [
+                  "none",
+                  "spiny_caterpillar",
+                  "cutworm",
+                  "aphid",
+                  "stem_borer",
+                  "stink_bug"
+                ]
+              },
+              "disease": {
+                "enum": [
+                  "none",
+                  "leaf_spot",
+                  "wilt",
+                  "virus"
+                ]
+              },
+              "severity": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "affected_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "spraying"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "product",
+              "target"
+            ],
+            "properties": {
+              "product": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "dose_per_ha": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "soil_test"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ph"
+            ],
+            "properties": {
+              "ph": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 14
+              },
+              "ec_ds_m": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "organic_matter_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "n_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "p2o5_mg_100g": {
+                "type": "number",
+                "minimum": 0
+              },
+              "k2o_mg_100g": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "activity_type": {
+            "const": "harvest"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "harvested_area_ha",
+              "seed_yield_kg",
+              "grain_moisture_pct",
+              "impurity_pct"
+            ],
+            "properties": {
+              "harvested_area_ha": {
+                "type": "number",
+                "minimum": 0
+              },
+              "seed_yield_kg": {
+                "type": "number",
+                "minimum": 0
+              },
+              "grain_moisture_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "impurity_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

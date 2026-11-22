@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/sesame/schemas/weather-reading.v1.json",
+  "title": "weather-readings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "station_id",
+    "farm_id",
+    "observed_at",
+    "air_temp_c",
+    "air_rh_pct",
+    "rain_mm",
+    "wind_speed_ms",
+    "solar_rad_wm2"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sent_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "station_id": {
+      "type": "string",
+      "pattern": "^WS-[A-Z]{2}-[A-Z]{3}-\\d{2}$"
+    },
+    "farm_id": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[A-Z]{3}-\\d{2}$"
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
+    },
+    "air_temp_c": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "air_rh_pct": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "rain_mm": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "wind_speed_ms": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "solar_rad_wm2": {
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  }
+}
