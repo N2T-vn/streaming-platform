@@ -71,6 +71,17 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
         .when(col("farm_id").isNull(), lit("missing_farm_id"))
         .when(col("tenant_id").isNull(), lit("unrecognized_farm"))
         .when(col("event_time").isNull(), lit("missing_or_invalid_event_time"))
+        .when(
+            (col("topic") == "farm-activities")
+            & (
+                col("activity_type").isNull()
+                | ~col("activity_type").isin(
+                    "land_prep", "basal_fertilizing", "sowing", "thinning", "top_dressing",
+                    "irrigation", "weeding", "pest_scouting", "spraying", "soil_test", "harvest",
+                )
+            ),
+            lit("unsupported_activity_type"),
+        )
     )
     combined = combined.withColumn("structural_error", structural_reason)
     combined = combined.withColumn(
@@ -88,11 +99,53 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
             lit("soil_temp_out_of_range"),
         )
         .when(
+            (col("topic") == "soil-readings")
+            & col("soil_ec_ds_m").isNotNull()
+            & ~col("soil_ec_ds_m").between(0, 10),
+            lit("soil_ec_out_of_range"),
+        )
+        .when(
+            (col("topic") == "soil-readings")
+            & col("battery_v").isNotNull()
+            & ~col("battery_v").between(2.8, 4.2),
+            lit("battery_out_of_range"),
+        )
+        .when(
+            (col("topic") == "soil-readings")
+            & col("rssi_dbm").isNotNull()
+            & ~col("rssi_dbm").between(-140, -30),
+            lit("rssi_out_of_range"),
+        )
+        .when(
             (col("topic") == "weather-readings")
             & col("air_rh_pct").isNotNull()
             & ~col("air_rh_pct").between(0, 100),
             lit("air_rh_out_of_range"),
         ),
+    )
+    combined = combined.withColumn(
+        "measurement_invalid_reason",
+        when(
+            (col("topic") == "weather-readings")
+            & col("air_temp_c").isNotNull()
+            & ~col("air_temp_c").between(-50, 60),
+            lit("air_temp_out_of_range"),
+        ).when(
+            (col("topic") == "weather-readings")
+            & col("rain_mm").isNotNull()
+            & ~col("rain_mm").between(0, 150),
+            lit("rain_out_of_range"),
+        ).when(
+            (col("topic") == "weather-readings")
+            & col("wind_speed_ms").isNotNull()
+            & ~col("wind_speed_ms").between(0, 60),
+            lit("wind_speed_out_of_range"),
+        ).when(
+            (col("topic") == "weather-readings")
+            & col("solar_rad_wm2").isNotNull()
+            & ~col("solar_rad_wm2").between(0, 1400),
+            lit("solar_rad_out_of_range"),
+        ).otherwise(col("measurement_invalid_reason")),
     )
     combined = combined.withColumn(
         "measurement_invalid_reason",
@@ -140,6 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--storage-root", default="data/lakehouse-local")
     parser.add_argument("--checkpoint", default=None)
     parser.add_argument("--trigger", default="10 seconds")
+    parser.add_argument("--shuffle-partitions", type=int, default=8)
     return parser
 
 
@@ -149,7 +203,13 @@ def main() -> None:
     checkpoint = args.checkpoint or str(paths["checkpoints"] / "s2")
     spark = SparkSession.builder.appName("sesame-s2-bronze-to-silver").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
-    bronze = spark.readStream.format("parquet").load(str(paths["bronze"]))
+    if args.shuffle_partitions <= 0:
+        raise ValueError("--shuffle-partitions must be greater than 0")
+    spark.conf.set("spark.sql.shuffle.partitions", str(args.shuffle_partitions))
+    if not paths["bronze"].exists():
+        raise FileNotFoundError("Bronze dataset does not exist; start S1 and wait for its first micro-batch")
+    bronze_schema = spark.read.parquet(str(paths["bronze"])).schema
+    bronze = spark.readStream.schema(bronze_schema).format("parquet").load(str(paths["bronze"]))
     prepared = prepare_silver(bronze).withWatermark("event_time", "2 hours").dropDuplicates(["dedup_key"])
     query = prepared.writeStream.foreachBatch(lambda batch, batch_id: write_batch(batch, batch_id, paths)).option("checkpointLocation", checkpoint).trigger(processingTime=args.trigger).start()
     query.awaitTermination()

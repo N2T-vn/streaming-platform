@@ -1,4 +1,129 @@
 # Spark jobs
++
+## Cách đọc README theo data flow
+
+Đọc theo thứ tự:
+
+    Kafka topics -> S1 -> Bronze -> S2 -> Silver/Quarantine -> B1 -> Gold
+
+| Giai đoạn | Input | Việc chính | Output |
+|---|---|---|---|
+| S1 Kafka -> Bronze | JSON messages từ soil-readings, weather-readings, farm-activities | Ingest, giữ raw payload và Kafka lineage | Bronze Parquet |
+| S2 Bronze -> Silver | Bronze Parquet streaming | Parse, chuẩn hóa, gắn tenant, validate, deduplicate | Silver Parquet theo topic + Quarantine |
+| B1 Silver -> Gold | Silver soil và weather batch | Aggregate theo block/farm và cửa sổ một giờ, join weather | Gold Parquet |
+
+### Bronze: input và output
+
+**Input:** Kafka record gồm key, JSON value, topic, partition, offset và Kafka timestamp.
+
+**Xử lý:** S1 không làm sạch nghiệp vụ. Nó giữ raw JSON, lấy nhanh event_id/schema_version, thêm ingested_at và ghi checkpoint.
+
+**Output:** data/lakehouse-local/bronze/events/ gồm raw_value, topic, partition, offset, kafka_timestamp, ingested_at, kafka_key, event_id và schema_version.
+
+Bronze là lớp lưu bằng chứng nguồn. JSON lỗi, duplicate và measurement ngoài khoảng vẫn được giữ. Việc này cho phép replay, audit và thay đổi rule validation mà không mất dữ liệu gốc.
+
+### Silver: input và output
+
+**Input:** Bronze Parquet, đã có raw JSON và Kafka metadata.
+
+**Xử lý:** S2 lọc từng topic, parse bằng schema riêng, đưa về schema chung dạng superset, gắn tenant_id, validate, tạo dedup_key và chạy watermark hai giờ.
+
+**Output:**
+
+    silver/soil_readings/
+    silver/weather_readings/
+    silver/farm_activities/
+    quarantine/
+
+Ba topic được gộp ở tầng xử lý để dùng chung metadata và quality fields, không gộp thành một bảng nghiệp vụ duy nhất. Sau khi xử lý, output vẫn tách riêng theo topic.
+
+Silver là lớp dữ liệu đã typed và được đánh giá chất lượng:
+
+- Structural error như JSON lỗi, thiếu event_id, farm không tồn tại hoặc sai activity type đi vào Quarantine.
+- Measurement error như moisture 150% hoặc pin ngoài khoảng vẫn ở Silver nhưng có measurement_valid=false.
+- Record hợp lệ có measurement_valid=true.
+- Duplicate được loại theo topic:event_id.
+
+### Gold: input và output
+
+**Input:** Silver soil và Silver weather dạng batch. Activity Silver hiện chưa tham gia phép tính Gold.
+
+**Xử lý:**
+
+- Soil group theo tenant_id, farm_id, block_id và event-time window một giờ.
+- Weather group theo tenant_id, farm_id và event-time window một giờ.
+- Weather được aggregate trước rồi mới left join vào soil.
+- Tính average/min/max, số mẫu valid/invalid và completeness.
+- Ghi overwrite để cùng một Silver input tạo cùng một Gold output.
+
+**Output:** data/lakehouse-local/gold/block_hourly_metrics/
+
+Gold là dữ liệu đã tổng hợp để dashboard/API, không còn là từng message cảm biến. Weather thiếu được biểu diễn bằng null; rain bằng 0 chỉ có nghĩa là đã có weather record và không mưa.
+
+## Sơ đồ chi tiết từng job
+
+### S1 - Kafka -> Bronze
+
+Job: s1_kafka_to_bronze.py
+
+1. Subscribe ba topic Kafka.
+2. Đọc key, value và metadata.
+3. Giữ value thành raw_value.
+4. Lấy event_id/schema_version nếu có.
+5. Thêm ingested_at.
+6. Ghi append vào Bronze Parquet.
+7. Lưu checkpoint.
+
+S1 mặc định trigger mỗi 10 giây. Đây là processing-time trigger: Spark gom các message mới thành micro-batch, không thay đổi event_time trong payload.
+
+### S2 - Bronze -> Silver
+
+Job: s2_bronze_to_silver.py
+
+1. Đọc schema Bronze trước rồi mới readStream Parquet.
+2. Lọc soil-readings, weather-readings và farm-activities.
+3. parse_topic parse từng JSON bằng schema riêng.
+4. Chuẩn hóa measured_at, observed_at và performed_at thành event_time.
+5. unionByName về schema superset; cột không áp dụng là null.
+6. Map farm_id sang tenant_id.
+7. Tạo structural_error và measurement_invalid_reason.
+8. Tạo dedup_key.
+9. Áp dụng watermark event_time hai giờ và dropDuplicates.
+10. write_batch ghi lỗi cấu trúc vào Quarantine, record còn lại vào Silver theo topic.
+
+Các ngưỡng hiện tại của soil là moisture 0–100%, soil temperature 5–60°C, EC 0–10 dS/m, battery 2.8–4.2V và RSSI -140 đến -30 dBm. Weather dùng air temperature -50–60°C, humidity 0–100%, rain 0–150 mm, wind 0–60 m/s và solar radiation 0–1400 W/m². Đây là ngưỡng kiểm tra kỹ thuật/simulation assumption, không phải kết luận nông học cho mọi ruộng.
+
+### B1 - Silver -> Gold
+
+Job: b1_silver_to_gold.py
+
+1. Đọc Silver soil/weather bằng batch.
+2. Loại record thiếu event_time hoặc block/farm cần thiết.
+3. Aggregate soil theo block và một giờ.
+4. Aggregate weather theo farm và một giờ.
+5. Left join weather aggregate vào soil aggregate bằng tenant_id, farm_id và hour.
+6. Tính completeness; bốn mẫu/giờ tương ứng 100% trong Generator hiện tại.
+7. Ghi overwrite Gold Parquet.
+
+Aggregate weather trước khi join là bắt buộc để một lượng mưa không bị nhân lên theo số block trong farm.
+
+## Ý nghĩa schema chung ở Silver
+
+Schema chung chỉ là khung xử lý, gồm metadata, identity, event_time, measurement columns, quality columns và tenant_id. Ví dụ weather không có soil_moisture_pct nên field đó là null; soil không có air_temp_c nên field đó là null.
+
+Lợi ích:
+
+- Validation và dedup dùng chung.
+- Lineage từ Silver về Bronze được giữ.
+- Có thể xử lý nhiều topic trong một streaming query.
+- Vẫn giữ được topic để ghi output và phân tích đúng nghiệp vụ.
+
+## Parquet và Delta Lake
+
+Bronze, Silver và Gold hiện đều là Parquet. Parquet là file format dạng cột, có schema và nén tốt, nhưng không tự có transaction, versioning hoặc time travel.
+
+Delta Lake chưa được áp dụng. Code chưa dùng format delta, chưa có Delta runtime/dependency và chưa có _delta_log. Delta là hướng nâng cấp storage sau này, không phải backend hiện tại.
+
 
 ## Vai trò
 
@@ -42,7 +167,7 @@ Terminal 2 — S2:
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/s2_bronze_to_silver.py `
-  --storage-root data/lakehouse-local
+  --storage-root data/lakehouse-local --shuffle-partitions 8
 ```
 
 Terminal 3 — Generator host:
@@ -67,5 +192,109 @@ Regression test:
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/tests/run_tests.py
 ```
++
+## 10. Giải thích chi tiết Bronze -> Silver
 
-Không giả định Parquet directory chỉ có một `part-*` file. Checkpoint phải được giữ ổn định giữa các lần restart.
+### Bronze có làm sạch không?
+
+Không. Bronze là lớp lưu raw và lineage. S1 giữ nguyên JSON value từ Kafka cùng topic, partition, offset, Kafka timestamp, key và thời điểm ingest. S1 chỉ đọc nhanh event_id và schema_version để tiện truy vết; nó không validate đầy đủ, không deduplicate và không loại measurement bất thường.
+
+Silver mới là lớp chuẩn hóa và kiểm tra chất lượng. Việc tách hai lớp giúp:
+
+- Có thể replay hoặc điều tra đúng payload gốc.
+- Không mất record lỗi trước khi biết lỗi là gì.
+- Có thể thay đổi rule validation mà không cần đọc lại Kafka.
+- Phân biệt lỗi cấu trúc với giá trị đo bất thường.
+
+### Vì sao gộp schema ở Silver?
+
+Ba topic có schema khác nhau nên không thể dùng một schema nghiệp vụ duy nhất. S2 vẫn parse từng topic bằng schema riêng, sau đó đưa chúng về một schema chung dạng superset để dùng chung các thao tác:
+
+1. Giữ cùng metadata Kafka.
+2. Giữ cùng identity field như event_id, farm_id, block_id.
+3. Chuẩn hóa timestamp về event_time.
+4. Gắn tenant_id một lần.
+5. Dùng cùng logic structural validation, measurement validation và deduplication.
+
+Cột không áp dụng cho topic đó được đặt là null. Đây là hợp nhất để xử lý, không phải hợp nhất toàn bộ dữ liệu thành một bảng output. Sau foreachBatch, S2 vẫn ghi tách thành silver/soil_readings, silver/weather_readings và silver/farm_activities.
+
+### Soil reading
+
+S2 đọc soil-readings bằng soil_schema() và lấy node_id, farm_id, block_id, measured_at cùng các measurement đất.
+
+Các ngưỡng kỹ thuật hiện tại:
+
+| Trường | Khoảng hợp lệ |
+|---|---:|
+| soil_moisture_pct | 0–100% |
+| soil_temp_c | 5–60°C |
+| soil_ec_ds_m | 0–10 dS/m |
+| battery_v | 2.8–4.2V |
+| rssi_dbm | -140 đến -30 dBm |
+
+soil_moisture_pct là phần trăm độ ẩm, không phải tỷ lệ cây sống hay tỷ lệ nước tưới. soil_ec_ds_m là độ dẫn điện của đất, dùng như chỉ báo kỹ thuật về muối/chất hòa tan. Các khoảng trên là simulation/business assumptions hiện tại, không phải ngưỡng nông học áp dụng cho mọi ruộng.
+
+Nếu soil thiếu độ ẩm, nhiệt độ hoặc EC, S2 gắn missing_soil_measurement. Nếu giá trị nằm ngoài khoảng, S2 gắn reason như soil_moisture_out_of_range. Record vẫn ở Silver nhưng measurement_valid=false; B1 không dùng nó để tính average/min/max và vẫn đếm nó trong invalid_count.
+
+### Weather reading
+
+S2 đọc weather-readings bằng weather_schema() và lấy station_id, farm_id, observed_at, nhiệt độ, độ ẩm, mưa, gió và bức xạ.
+
+Các ngưỡng hiện tại:
+
+| Trường | Khoảng hợp lệ |
+|---|---:|
+| air_temp_c | -50–60°C |
+| air_rh_pct | 0–100% |
+| rain_mm | 0–150 mm |
+| wind_speed_ms | 0–60 m/s |
+| solar_rad_wm2 | 0–1400 W/m² |
+
+Weather là dữ liệu cấp farm/station, không phải cấp block. Nếu thiếu nhiệt độ, độ ẩm hoặc mưa, reason là missing_weather_measurement. rain_mm=0 là dữ liệu hợp lệ thể hiện không mưa; không có weather record mới là null ở Gold.
+
+### Farm activity
+
+Activity được parse theo schema activity. activity_type phải thuộc danh sách hỗ trợ như irrigation, soil_test, pest_scouting, weeding, top_dressing, sowing hoặc harvest. Type null hoặc không hỗ trợ là structural error unsupported_activity_type và đi vào Quarantine.
+
+details có thể khác cấu trúc theo loại hoạt động, nên S2 giữ raw JSON trong details_json thay vì ép thành một schema cố định. Activity hiện được lưu Silver để phục vụ lịch sử canh tác và audit; B1 hiện chưa đưa activity vào phép tính soil/weather hourly.
+
+### Các hàm chính của S2
+
+- parse_topic: lọc một topic, parse raw_value theo schema riêng, giữ metadata và đổi trường thời gian thành event_time.
+- prepare_silver: parse ba topic, bổ sung cột null, unionByName, map farm sang tenant, tạo các cột lỗi và dedup_key.
+- write_batch: chạy cho từng micro-batch, loại duplicate trong batch, đưa structural error vào Quarantine, gắn measurement_valid và ghi Silver theo topic.
+- main: đọc Bronze streaming với schema Parquet đã suy ra trước, áp dụng watermark hai giờ, deduplicate và khởi chạy query với checkpoint.
+
+structural_error có nghĩa record không đáng tin về cấu trúc/identity, ví dụ JSON hỏng, thiếu event ID, farm không có registry hoặc thiếu thời gian. measurement_invalid_reason chỉ ra giá trị đo bất thường. Hai loại lỗi này cố ý được xử lý khác nhau để không làm mất dữ liệu có thể hữu ích cho audit.
+
+## 11. Giải thích chi tiết S1 và B1
+
+### S1
+
+S1 là ingestion, không phải cleaning. Nó subscribe cả ba topic Kafka, đưa mỗi message vào một append-only Bronze stream và ghi checkpoint. S1 không biết soil nào tốt hay weather nào bất thường; trách nhiệm đó thuộc S2.
+
+Trigger mặc định là 10 giây: Spark gom các message mới thành micro-batch theo processing time. Timestamp của event trong payload không quyết định thời điểm Spark chạy batch.
+
+### B1
+
+B1 đọc riêng Silver soil và Silver weather bằng batch. Soil được group theo tenant_id + farm_id + block_id + event-time window 1 hour; weather được group theo tenant_id + farm_id + window 1 hour.
+
+Weather phải aggregate trước rồi mới join vào soil. Nếu join raw weather với nhiều block trước khi tính tổng mưa, một lượng mưa có thể bị nhân lên theo số block. B1 dùng left join để block vẫn xuất hiện khi weather thiếu, và để các field weather là null thay vì giả tạo thành zero.
+
+B1 tính:
+
+- Soil moisture average/min/max.
+- Soil temperature và EC average.
+- Số mẫu valid/invalid.
+- Air temperature average.
+- Tổng rain.
+- Số weather event.
+- Soil và weather completeness.
+
+Với Generator hiện tại, event time cách nhau 15 phút nên một giờ kỳ vọng bốn soil samples và bốn weather samples. Completeness 100% nghĩa nhận đủ mẫu kỳ vọng, không đồng nghĩa cảm biến chắc chắn chính xác.
+
+## 12. Parquet và Delta Lake
+
+Parquet là định dạng file dạng cột có schema và nén tốt, phù hợp để Spark đọc/ghi. Nó không tự cung cấp transaction, versioning hoặc time travel.
+
+Code hiện tại dùng read.parquet và write.parquet cho Bronze, Silver và Gold. Delta Lake chưa được áp dụng: chưa có Delta runtime/dependency, chưa dùng format delta và chưa có _delta_log. Khi cần chuyển sang Delta, cả dependency, read/write format, checkpoint và chiến lược table management phải được cập nhật.

@@ -7,7 +7,7 @@ export
 COMPOSE := docker compose -f infra/docker-compose.yml --env-file .env -p streaming
 SERVICE ?=
 
-.PHONY: help init up down reset ps logs wait-init topics test-kafka validate-schemas check-s3 validate-api
+.PHONY: help init up down reset ps logs wait-init topics test-kafka validate-schemas validate-generator check-s3 validate-api
 
 help: ## Liệt kê các lệnh
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -45,6 +45,9 @@ test-kafka: ## Gửi và nhận thử 1 message qua topic soil-readings
 
 validate-schemas: ## Kiểm tra dữ liệu mẫu khớp JSON Schema (cần: pip install jsonschema)
 	python3 tools/validate_samples.py
+
+validate-generator: ## Validate deterministic generator fixture contract
+	python3 tests/unit/test_generator.py
 
 check-s3: ## Kiểm tra credential và quyền đọc/ghi prefix S3 của bạn
 	@test -n "$(AWS_ACCESS_KEY_ID)" || (echo "Thiếu AWS_ACCESS_KEY_ID trong .env" && exit 1)

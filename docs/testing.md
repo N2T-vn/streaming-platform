@@ -32,6 +32,57 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 Test hiện có kiểm tra malformed JSON, duplicate IDs, invalid soil measurement, tenant isolation và rainfall không bị nhân sau join. Test không xóa hay ghi đè lakehouse outputs.
 
+## Reset dữ liệu local sau một lần chạy
+
+Dừng các terminal đang chạy generator và Spark query trước khi cleanup. Các lệnh dưới đây chỉ dành cho môi trường local/test.
+
+### Xóa toàn bộ message Kafka và tạo lại topics
+
+Cách này xóa named volume `kafka-data`, bao gồm message, offsets và metadata topics:
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env down -v
+docker compose -f infra/docker-compose.yml --env-file .env up -d --build kafka kafka-init kafka-ui spark
+```
+
+Nếu chỉ muốn xóa topics mà không xóa volume, giữ Kafka đang chạy rồi thực hiện:
+
+```powershell
+$topics = @("soil-readings", "weather-readings", "farm-activities", "block-metrics", "alerts")
+foreach ($topic in $topics) {
+  docker compose -f infra/docker-compose.yml --env-file .env exec kafka `
+    /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 `
+    --delete --topic $topic
+}
+docker compose -f infra/docker-compose.yml --env-file .env run --rm kafka-init
+```
+
+### Xóa output và checkpoint Spark trên máy local
+
+Xóa các thư mục output đã dùng trong smoke test hoặc local regression:
+
+```powershell
+$sparkRoots = @("data/lakehouse-local", "data/lakehouse-local-smoke")
+foreach ($root in $sparkRoots) {
+  if (Test-Path -LiteralPath $root) {
+    Remove-Item -LiteralPath $root -Recurse -Force
+  }
+}
+```
+
+Không xóa `data/reference/` hoặc các file input/schema của repository. Nếu chạy với `--storage-root` khác, chỉ thêm đúng thư mục generated tương ứng vào `$sparkRoots`.
+
+### Kiểm tra sau cleanup
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env exec kafka `
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+Get-ChildItem data -Directory | Select-Object Name
+git status --short
+```
+
+Sau khi reset, chạy lại S1 với `--starting-offsets earliest`; nếu checkpoint cũ còn tồn tại, Spark có thể tiếp tục từ offset đã lưu thay vì đọc lại từ đầu.
+
 ## Recovery and performance
 
 Thử restart S1/S2 giữa replay, kiểm tra checkpoint không mất logical records hoặc tạo duplicates trong phạm vi watermark policy. Đo processing latency theo giờ thật `sent_at → output`, tách khỏi event-time freshness của replay tăng tốc.

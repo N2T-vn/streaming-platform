@@ -4,6 +4,14 @@
 
 Git, Docker Compose v2, Python 3.11+ và PowerShell/bash. AWS credentials chỉ cần khi thử S3; không commit `.env` hoặc access keys.
 
+Thiết lập môi trường Python local cho generator và contract checks:
+
+```powershell
+py -m venv .venv
+& ".venv\Scripts\python.exe" -m pip install -r services/replayer/requirements.txt
+& ".venv\Scripts\python.exe" -m pip install -r requirements-dev.txt
+```
+
 ## Local Kafka
 
 ```powershell
@@ -28,7 +36,8 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   --bootstrap-server kafka:29092 `
   --storage-root data/lakehouse-local-smoke `
   --starting-offsets earliest `
-  --trigger "5 seconds"
+  --trigger "5 seconds" `
+  --shuffle-partitions 8
 ```
 
 ### Terminal 2 — generate và publish Kafka events

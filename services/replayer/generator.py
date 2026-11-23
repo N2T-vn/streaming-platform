@@ -26,7 +26,7 @@ INPUTS = (
     ("weather-readings", "weather-readings.jsonl", "farm_id", "observed_at"),
     ("farm-activities", "farm-activities.jsonl", "block_id", "performed_at"),
 )
-FARMS = ("DT-TMU-01", "DT-TMU-02", "DT-TMU-03")
+FARMS = ("DT-TMU-01", "DT-CLA-02")
 BLOCKS = tuple(f"{farm}-B{block:02d}" for farm in FARMS for block in (1, 2))
 ACTIVITY_TYPES = ("irrigation", "soil_test", "pest_scouting", "weeding", "top_dressing")
 VN_TIMEZONE = timezone(timedelta(hours=7))
@@ -41,6 +41,11 @@ class ReplayEvent:
     source: str
     line_number: int
     send_time: datetime | None = None
+
+
+def deterministic_event_id(rng: random.Random) -> str:
+    """Return a UUID-shaped id that is reproducible for a seeded generator."""
+    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
 
 
 def parse_timestamp(value: str, source: str = "argument", line_number: int = 0) -> datetime:
@@ -100,7 +105,7 @@ def soil_event(block_id: str, event_time: datetime, rng: random.Random, tick: in
     daily_wave = 2 * math.pi * (tick % 96) / 96
     payload = {
         "schema_version": "1.0",
-        "event_id": str(uuid.uuid4()),
+        "event_id": deterministic_event_id(rng),
         "node_id": f"SN-{block_id}",
         "farm_id": farm_id,
         "block_id": block_id,
@@ -120,7 +125,7 @@ def weather_event(farm_id: str, event_time: datetime, rng: random.Random, tick: 
     rain = max(0.0, rng.gauss(0.5 if rng.random() < 0.15 else 0.0, 1.2))
     payload = {
         "schema_version": "1.0",
-        "event_id": str(uuid.uuid4()),
+        "event_id": deterministic_event_id(rng),
         "station_id": f"WS-{farm_id}",
         "farm_id": farm_id,
         "observed_at": event_time.isoformat(timespec="seconds"),
@@ -155,7 +160,7 @@ def activity_event(block_id: str, event_time: datetime, rng: random.Random, tick
     farm_id = block_id.rsplit("-B", 1)[0]
     payload = {
         "schema_version": "1.0",
-        "event_id": str(uuid.uuid4()),
+        "event_id": deterministic_event_id(rng),
         "activity_id": f"ACT-{block_id}-{activity_type}-{tick}",
         "farm_id": farm_id,
         "block_id": block_id,
@@ -239,6 +244,23 @@ def publish_events(events: Iterable[ReplayEvent], producer: Any, speed: float, m
     return published
 
 
+def write_generated_events(events: Iterable[ReplayEvent], output_dir: Path) -> None:
+    """Write deterministic generated payloads as JSONL contract fixtures."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    handles: dict[str, Any] = {}
+    try:
+        for topic, filename, _, _ in INPUTS:
+            handles[topic] = (output_dir / filename).open("w", encoding="utf-8")
+        for event in events:
+            payload = dict(event.payload)
+            if event.send_time is not None:
+                payload["sent_at"] = event.send_time.isoformat(timespec="seconds")
+            handles[event.topic].write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+    finally:
+        for handle in handles.values():
+            handle.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("generate", "replay"), default="generate")
@@ -253,6 +275,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--activity-every", type=int, default=4, help="Generate one activity every N intervals")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for repeatable values")
     parser.add_argument("--start-at", default=None, help="Event start time, ISO-8601 with timezone")
+    parser.add_argument("--send-start-at", default=None, help="Simulated producer start time, ISO-8601 with timezone")
+    parser.add_argument("--write-dir", type=Path, default=None, help="Write generated JSONL payloads to this directory")
     return parser
 
 
@@ -265,9 +289,10 @@ def main() -> int:
 
     if args.mode == "generate":
         event_start = parse_timestamp(args.start_at, "--start-at") if args.start_at else datetime.now(VN_TIMEZONE)
+        send_start = parse_timestamp(args.send_start_at, "--send-start-at") if args.send_start_at else datetime.now(VN_TIMEZONE)
         events = generate_events(
             event_start=event_start,
-            send_start=datetime.now(VN_TIMEZONE),
+            send_start=send_start,
             ticks=args.ticks,
             event_interval_seconds=args.event_interval_seconds,
             send_interval_seconds=args.send_interval_seconds,
@@ -280,6 +305,9 @@ def main() -> int:
     print(f"Prepared {len(events)} events in {args.mode} mode")
     for topic, _, _, _ in INPUTS:
         print(f"  {topic}: {sum(event.topic == topic for event in events)}")
+    if args.write_dir is not None:
+        write_generated_events(events, args.write_dir)
+        print(f"Wrote generated fixtures to {args.write_dir}")
     if args.dry_run:
         return 0
 
