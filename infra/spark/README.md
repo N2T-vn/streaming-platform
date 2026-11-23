@@ -23,7 +23,7 @@ Các JAR được **đóng sẵn trong image**, không tải bằng `--packages`
 
 1. Phiên bản Spark, Scala, `delta-spark`, `hadoop-aws`, AWS SDK phải được chốt thành một bộ và ghi trong file này trước khi viết job.
 2. PySpark trên máy dev (dùng khi AI phát triển logic) phải **trùng** phiên bản Spark trong image.
-3. Extension `delta` của DuckDB (backend) phải đọc được bảng do phiên bản `delta-spark` đã chọn ghi ra; kiểm thử T06 trong [testing-strategy.md](../../docs/testing-strategy.md).
+3. Extension `delta` của DuckDB (backend) phải đọc được bảng do phiên bản `delta-spark` đã chọn ghi ra; kiểm thử T06 trong [testing.md](../../docs/testing.md).
 4. Mỗi lần nâng cấp một thành phần trong bộ trên cần một PR riêng có chạy lại kiểm thử tích hợp.
 
 ## Cấu hình chạy

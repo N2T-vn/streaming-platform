@@ -67,5 +67,20 @@ services:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
 
+  spark:
+    build:
+      context: ../services/spark-jobs
+      dockerfile: Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+    working_dir: /opt/project
+    environment:
+      PYTHONPATH: /opt/project/services/spark-jobs
+    volumes:
+      - ../services/spark-jobs:/opt/project/services/spark-jobs
+      - ../data:/opt/project/data
+    command: ["sleep", "infinity"]
+
 volumes:
   kafka-data:

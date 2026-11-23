@@ -1,6 +1,6 @@
 # WebSocket – luồng thời gian thực
 
-> **DRAFT – chưa triển khai.** Phụ trách: FullStack, review bởi Cloud/DevOps. Tổng quan API: [../api-contracts.md](../api-contracts.md).
+> **DRAFT – chưa triển khai.** Phụ trách: FullStack, review bởi Cloud/DevOps. Tổng quan API: [../interfaces.md](../interfaces.md).
 >
 > Bổ sung 2026-11-20: kết nối phải mang token (query `?token=` hoặc header trong lần bắt tay); server chỉ đẩy message thuộc khách hàng trong token, tham số `farm_id` chỉ lọc thêm trong phạm vi đó.
 

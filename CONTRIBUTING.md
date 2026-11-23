@@ -1,6 +1,6 @@
 # Quy ước đóng góp
 
-> Quy trình nhánh, review, bàn giao và Definition of Done: [docs/team-workflow.md](docs/team-workflow.md). Mục dưới đây là quy ước kỹ thuật cho từng service.
+> Quy trình nhánh, review, bàn giao và Definition of Done: [docs/development-guide.md](docs/development-guide.md). Mục dưới đây là quy ước kỹ thuật cho từng service.
 
 ## Yêu cầu bắt buộc với mọi service
 
@@ -18,7 +18,7 @@ Khi service sẵn sàng tích hợp, báo Cloud/DevOps để thêm vào `infra/d
 
 ## Schema dữ liệu
 
-`docs/schema.md` là hợp đồng chung. Mọi thay đổi schema phải được thống nhất trong nhóm **trước** khi merge.
+`docs/data-contract.md` và các file trong `schemas/` là hợp đồng chung. Mọi thay đổi schema phải được thống nhất trong nhóm **trước** khi merge.
 
 ## Git workflow
 

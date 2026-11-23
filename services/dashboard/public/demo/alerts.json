@@ -1,0 +1,16 @@
+[
+  {
+    "block_id": "DT-TMU-01-B03",
+    "severity": "warning",
+    "title": "Độ ẩm đất cao kéo dài",
+    "detected_at": "2026-01-14T04:00:00+07:00",
+    "message": "Độ ẩm đất vượt 38% trong ít nhất 24 giờ. Kiểm tra nước đọng và đường thoát nước tại ô."
+  },
+  {
+    "block_id": "DT-TMU-01-B04",
+    "severity": "warning",
+    "title": "Thiết bị lâu chưa cập nhật",
+    "detected_at": "2026-01-14T05:00:00+07:00",
+    "message": "Tại thời điểm phát hiện, cảm biến đã hơn 6 giờ chưa gửi số đo. Kiểm tra nguồn điện và kết nối."
+  }
+]

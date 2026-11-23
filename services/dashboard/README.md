@@ -1,7 +1,17 @@
-# dashboard
+# Dashboard thử nghiệm
 
-**Phụ trách:** FullStack
+Frontend dùng HTML, CSS và JavaScript thuần. Từ thư mục gốc của repo, chạy:
 
-Website dashboard hiển thị dữ liệu vùng trồng, cảnh báo và khung hỏi đáp với AI agent.
+```powershell
+python services/backend/app.py
+```
 
-Yêu cầu trước khi tích hợp: xem [CONTRIBUTING.md](../../CONTRIBUTING.md).
+Mở [dashboard trên máy](http://127.0.0.1:8000/). Web gọi API cùng địa chỉ để đọc số đo và lưu thao tác đánh dấu đã xem cảnh báo. Xem [hướng dẫn backend](../backend/README.md) để biết cấu hình và cách chạy Docker.
+
+Ba file trong `public/demo/` khởi tạo database khi chạy lần đầu:
+
+- `overview.json` chứa trang trại, mốc chốt dữ liệu và trạng thái mới nhất của từng ô.
+- `history.json` chứa 168 mốc giờ dùng chung. Hai mảng số đo của từng ô khớp thứ tự với `hours`. Giá trị `null` đánh dấu giờ thiếu dữ liệu.
+- `alerts.json` chứa các cảnh báo đang mở tại mốc chốt dữ liệu, liên kết với ô bằng `block_id`.
+
+Bộ dữ liệu mô phỏng lấy ID trang trại và ô từ `data/reference/`. Chọn ô để xem lịch sử độ ẩm hoặc nhiệt độ và lý do cảnh báo. Dừng máy chủ bằng Ctrl+C.

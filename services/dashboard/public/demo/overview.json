@@ -1,0 +1,53 @@
+{
+  "farm": {
+    "farm_id": "DT-TMU-01",
+    "name": "HTX mè Tháp Mười"
+  },
+  "as_of": "2026-01-14T08:00:00+07:00",
+  "plots": [
+    {
+      "block_id": "DT-TMU-01-B01",
+      "name": "Ô B01",
+      "node_id": "SN-DT-TMU-01-B01",
+      "status": "normal",
+      "latest": {
+        "at": "2026-01-14T08:00:00+07:00",
+        "moisture": 29.5,
+        "temperature": 27.2
+      }
+    },
+    {
+      "block_id": "DT-TMU-01-B02",
+      "name": "Ô B02",
+      "node_id": "SN-DT-TMU-01-B02",
+      "status": "watch",
+      "latest": {
+        "at": "2026-01-14T08:00:00+07:00",
+        "moisture": 23.5,
+        "temperature": 27.6
+      }
+    },
+    {
+      "block_id": "DT-TMU-01-B03",
+      "name": "Ô B03",
+      "node_id": "SN-DT-TMU-01-B03",
+      "status": "risk",
+      "latest": {
+        "at": "2026-01-14T08:00:00+07:00",
+        "moisture": 42.5,
+        "temperature": 27.9
+      }
+    },
+    {
+      "block_id": "DT-TMU-01-B04",
+      "name": "Ô B04",
+      "node_id": "SN-DT-TMU-01-B04",
+      "status": "missing",
+      "latest": {
+        "at": "2026-01-13T22:00:00+07:00",
+        "moisture": 28.5,
+        "temperature": 28.2
+      }
+    }
+  ]
+}

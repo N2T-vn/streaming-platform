@@ -1,0 +1,159 @@
+"""S2: parse and quality-check Bronze into typed Silver and Quarantine."""
+
+from __future__ import annotations
+
+import argparse
+
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.functions import (
+    col,
+    concat_ws,
+    create_map,
+    from_json,
+    get_json_object,
+    lit,
+    to_timestamp,
+    when,
+)
+
+from common import TENANT_BY_FARM, activity_schema, default_paths, soil_schema, topic_path_name, weather_schema
+
+
+def parse_topic(bronze: DataFrame, topic: str, schema, time_field: str, id_field: str, fields: list[str]) -> DataFrame:
+    parsed = bronze.where(col("topic") == topic).withColumn("parsed", from_json(col("raw_value"), schema))
+    selected = parsed.select(
+        "topic", "partition", "offset", "kafka_timestamp", "ingested_at", "kafka_key", "raw_value",
+        col("parsed.event_id").alias("event_id"),
+        col("parsed.schema_version").alias("schema_version"),
+        col(f"parsed.{id_field}").alias(id_field),
+        *[col(f"parsed.{field}").alias(field) for field in fields],
+        to_timestamp(col(f"parsed.{time_field}")).alias("event_time"),
+    )
+    return selected
+
+
+def prepare_silver(bronze: DataFrame) -> DataFrame:
+    soil = parse_topic(
+        bronze, "soil-readings", soil_schema(), "measured_at", "node_id",
+        ["farm_id", "block_id", "soil_moisture_pct", "soil_temp_c", "soil_ec_ds_m", "battery_v", "rssi_dbm"],
+    ).withColumn("station_id", lit(None).cast("string")).withColumn("activity_id", lit(None).cast("string"))
+    weather = parse_topic(
+        bronze, "weather-readings", weather_schema(), "observed_at", "station_id",
+        ["farm_id", "air_temp_c", "air_rh_pct", "rain_mm", "wind_speed_ms", "solar_rad_wm2"],
+    ).withColumn("block_id", lit(None).cast("string")).withColumn("node_id", lit(None).cast("string")).withColumn("activity_id", lit(None).cast("string"))
+    activity = parse_topic(
+        bronze, "farm-activities", activity_schema(), "performed_at", "activity_id",
+        ["farm_id", "block_id", "activity_type", "recorded_at", "actor_id"],
+    ).withColumn("station_id", lit(None).cast("string")).withColumn("node_id", lit(None).cast("string")).withColumn("details_json", get_json_object(col("raw_value"), "$.details"))
+    common = [
+        "topic", "partition", "offset", "kafka_timestamp", "ingested_at", "kafka_key", "raw_value",
+        "event_id", "schema_version", "farm_id", "block_id", "node_id", "station_id", "activity_id",
+        "event_time", "soil_moisture_pct", "soil_temp_c", "soil_ec_ds_m", "battery_v", "rssi_dbm",
+        "air_temp_c", "air_rh_pct", "rain_mm", "wind_speed_ms", "solar_rad_wm2", "activity_type",
+        "recorded_at", "actor_id",
+        "details_json",
+    ]
+    soil = soil.select(*[col(name) if name in soil.columns else lit(None).alias(name) for name in common])
+    weather = weather.select(*[col(name) if name in weather.columns else lit(None).alias(name) for name in common])
+    activity = activity.select(*[col(name) if name in activity.columns else lit(None).alias(name) for name in common])
+    combined = soil.unionByName(weather).unionByName(activity)
+
+    tenant_entries = []
+    for farm_id, tenant_id in TENANT_BY_FARM.items():
+        tenant_entries.extend([lit(farm_id), lit(tenant_id)])
+    tenant_map = create_map(*tenant_entries)
+    combined = combined.withColumn("tenant_id", tenant_map[col("farm_id")])
+
+    structural_reason = (
+        when(col("event_id").isNull() & col("raw_value").isNotNull(), lit("invalid_json_or_missing_event_id"))
+        .when(col("schema_version") != "1.0", lit("unsupported_schema_version"))
+        .when(col("event_id").isNull(), lit("missing_event_id"))
+        .when(col("farm_id").isNull(), lit("missing_farm_id"))
+        .when(col("tenant_id").isNull(), lit("unrecognized_farm"))
+        .when(col("event_time").isNull(), lit("missing_or_invalid_event_time"))
+    )
+    combined = combined.withColumn("structural_error", structural_reason)
+    combined = combined.withColumn(
+        "measurement_invalid_reason",
+        when(
+            (col("topic") == "soil-readings")
+            & (col("soil_moisture_pct").isNotNull())
+            & ~col("soil_moisture_pct").between(0, 100),
+            lit("soil_moisture_out_of_range"),
+        )
+        .when(
+            (col("topic") == "soil-readings")
+            & col("soil_temp_c").isNotNull()
+            & ~col("soil_temp_c").between(5, 60),
+            lit("soil_temp_out_of_range"),
+        )
+        .when(
+            (col("topic") == "weather-readings")
+            & col("air_rh_pct").isNotNull()
+            & ~col("air_rh_pct").between(0, 100),
+            lit("air_rh_out_of_range"),
+        ),
+    )
+    combined = combined.withColumn(
+        "measurement_invalid_reason",
+        when(
+            (col("topic") == "soil-readings")
+            & (
+                col("soil_moisture_pct").isNull()
+                | col("soil_temp_c").isNull()
+                | col("soil_ec_ds_m").isNull()
+            )
+            & col("measurement_invalid_reason").isNull(),
+            lit("missing_soil_measurement"),
+        ).when(
+            (col("topic") == "weather-readings")
+            & (
+                col("air_temp_c").isNull()
+                | col("air_rh_pct").isNull()
+                | col("rain_mm").isNull()
+            )
+            & col("measurement_invalid_reason").isNull(),
+            lit("missing_weather_measurement"),
+        ).otherwise(col("measurement_invalid_reason")),
+    )
+    return combined.withColumn(
+        "dedup_key",
+        when(col("event_id").isNotNull(), concat_ws(":", col("topic"), col("event_id")))
+        .otherwise(concat_ws(":", col("topic"), col("partition"), col("offset"))),
+    )
+
+
+def write_batch(batch: DataFrame, batch_id: int, paths: dict) -> None:
+    batch = batch.dropDuplicates(["dedup_key"])
+    quarantine = batch.where(col("structural_error").isNotNull()).withColumn("quarantine_reason", col("structural_error"))
+    valid = batch.where(col("structural_error").isNull()).withColumn("measurement_valid", col("measurement_invalid_reason").isNull())
+    for topic in ("soil-readings", "weather-readings", "farm-activities"):
+        topic_batch = valid.where(col("topic") == topic).drop("structural_error")
+        if not topic_batch.isEmpty():
+            topic_batch.write.mode("append").parquet(str(paths["silver"] / topic_path_name(topic)))
+    if not quarantine.isEmpty():
+        quarantine.write.mode("append").parquet(str(paths["quarantine"]))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--storage-root", default="data/lakehouse-local")
+    parser.add_argument("--checkpoint", default=None)
+    parser.add_argument("--trigger", default="10 seconds")
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    paths = default_paths(args.storage_root)
+    checkpoint = args.checkpoint or str(paths["checkpoints"] / "s2")
+    spark = SparkSession.builder.appName("sesame-s2-bronze-to-silver").getOrCreate()
+    spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
+    bronze = spark.readStream.format("parquet").load(str(paths["bronze"]))
+    prepared = prepare_silver(bronze).withWatermark("event_time", "2 hours").dropDuplicates(["dedup_key"])
+    query = prepared.writeStream.foreachBatch(lambda batch, batch_id: write_batch(batch, batch_id, paths)).option("checkpointLocation", checkpoint).trigger(processingTime=args.trigger).start()
+    query.awaitTermination()
+
+
+if __name__ == "__main__":
+    main()

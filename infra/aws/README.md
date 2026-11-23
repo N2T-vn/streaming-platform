@@ -1,6 +1,6 @@
 # Hạ tầng AWS
 
-> Phụ trách: Cloud/DevOps. Kiến trúc: [docs/architecture.md](../../docs/architecture.md#5-lakehouse-trên-s3). Triển khai: [docs/deployment.md](../../docs/deployment.md).
+> Phụ trách: Cloud/DevOps. Kiến trúc: [docs/architecture.md](../../docs/architecture.md). Hướng dẫn phát triển và S3 boundary: [docs/development-guide.md](../../docs/development-guide.md).
 >
 > Cập nhật 2026-11-20: Phase 1 quản lý hạ tầng AWS bằng **Terraform** (mục 0, Planned). Script `bootstrap-s3.sh` và các file IAM JSON hiện có là giải pháp tạm; chúng được giữ nguyên để tham chiếu và sẽ được thay bằng Terraform. **Không chạy cả hai cách trên cùng một bucket.**
 

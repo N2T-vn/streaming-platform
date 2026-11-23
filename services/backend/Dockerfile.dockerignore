@@ -1,0 +1,8 @@
+**
+!services/
+!services/backend/
+!services/backend/app.py
+!services/backend/schema.sql
+!services/dashboard/
+!services/dashboard/public/
+!services/dashboard/public/**

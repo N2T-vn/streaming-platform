@@ -1,6 +1,6 @@
 # Dữ liệu
 
-Dataset được **mô phỏng** theo schema trong [docs/schema.md](../docs/schema.md). File dataset đầy đủ không commit lên Git.
+Dataset được **mô phỏng** theo contract trong [docs/data-contract.md](../docs/data-contract.md) và JSON Schema trong [schemas/](../schemas/). File dataset đầy đủ không commit lên Git.
 
 | Thư mục | Nội dung | Commit |
 | --- | --- | --- |

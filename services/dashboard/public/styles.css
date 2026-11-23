@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light;
+  font: 100% / 1.55 system-ui, sans-serif;
+  color: #162d26;
+  background: #f1f5f2;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #12382e; color: #fff; }
+.shell { max-width: 75rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 3rem); }
+.masthead, .detail-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 1rem; }
+.masthead { padding-block: 2rem; }
+.eyebrow { margin: 0 0 .4rem; color: #afe0c6; font-size: .875rem; letter-spacing: .08em; font-weight: 700; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.75rem, 5vw, 2.6rem); line-height: 1.2; }
+h2 { font-size: 1.4rem; }
+#snapshot { color: #cde4d8; }
+#summary, #plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
+#summary > div, #plots button, .panel { background: #fff; border: 1px solid #d5e0d9; border-radius: .8rem; padding: 1rem; }
+#summary dd { margin: 0; font-size: 1.7rem; font-weight: 750; }
+#plots button { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+#plots button:hover { background: #f8fbf9; }
+#plots button[aria-pressed="true"] { border-color: #207653; box-shadow: inset 0 0 0 1px #207653; background: #f2faf5; }
+button:focus-visible, select:focus-visible { outline: 3px solid #207653; outline-offset: 3px; }
+#plots span, #plots strong { display: block; }
+.normal { color: #216647; }
+.watch { color: #795500; }
+.risk { color: #a12b26; }
+.missing { color: #4f606b; }
+.panel { margin-top: 1.25rem; padding: clamp(1rem, 3vw, 1.5rem); }
+label { font-size: .9rem; font-weight: 650; }
+select { display: block; margin-top: .2rem; padding: .45rem; font: inherit; color: inherit; background: #fff; border: 1px solid #899e94; border-radius: .4rem; }
+#source, #coverage { color: #486158; }
+#coverage { margin-top: .75rem; }
+canvas { display: block; width: 100%; height: 16rem; margin: .7rem 0 1.2rem; }
+[hidden] { display: none !important; }
+#alerts { list-style: none; padding: 0; margin: .65rem 0 0; }
+#alerts li { padding: .65rem 0; border-top: 1px solid #dbe5df; }
+#error { color: #a12b26; }
+.acknowledge { margin: .5rem .6rem 0 0; padding: .35rem .65rem; font: inherit; color: #12382e; background: #edf7f0; border: 1px solid #83a995; border-radius: .4rem; cursor: pointer; }
+.acknowledge:disabled { cursor: default; opacity: .7; }

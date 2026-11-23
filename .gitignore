@@ -21,6 +21,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+services/backend/instance/
 .ruff_cache/
 .coverage
 htmlcov/
@@ -52,3 +53,5 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+Prompt.md

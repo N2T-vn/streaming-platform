@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Giám sát vùng trồng mè</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="shell masthead">
+      <div><p class="eyebrow">GIÁM SÁT VÙNG TRỒNG MÈ</p><h1 id="farm">Tổng quan trang trại</h1></div>
+      <p id="snapshot">Đang tải dữ liệu mô phỏng…</p>
+    </div>
+  </header>
+  <main class="shell">
+    <p id="error" role="alert" hidden></p>
+    <div id="dashboard" hidden>
+      <section aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Tình trạng các ô</h2>
+        <dl id="summary"></dl>
+        <div id="plots" aria-label="Chọn ô trồng"></div>
+      </section>
+      <section class="panel" aria-labelledby="plot-title">
+        <div class="detail-heading">
+          <div><h2 id="plot-title" aria-live="polite"></h2><p id="source"></p></div>
+          <label>Chỉ số
+            <select id="metric">
+              <option value="moisture">Độ ẩm đất (%)</option>
+              <option value="temperature">Nhiệt độ đất (°C)</option>
+            </select>
+          </label>
+        </div>
+        <p id="coverage"></p>
+        <canvas id="chart" role="img" aria-describedby="coverage"></canvas>
+        <h3>Cảnh báo đang mở</h3>
+        <ul id="alerts"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
