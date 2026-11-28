@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from pyspark.sql.types import (
     DoubleType,
@@ -16,11 +17,15 @@ from pyspark.sql.types import (
 TOPICS = ("soil-readings", "weather-readings", "farm-activities")
 TENANT_BY_FARM = {
     "DT-TMU-01": "TEN-001",
-    "DT-TMU-02": "TEN-002",
-    "DT-TMU-03": "TEN-003",
     "DT-CLA-02": "TEN-002",
     "DT-LVO-03": "TEN-003",
 }
+
+REFERENCE_DIR = Path(__file__).resolve().parents[2] / "data" / "reference"
+with (REFERENCE_DIR / "farms.json").open(encoding="utf-8") as file:
+    FARMS = json.load(file)["farms"]
+with (REFERENCE_DIR / "blocks.json").open(encoding="utf-8") as file:
+    BLOCKS = json.load(file)["blocks"]
 
 
 def topic_path_name(topic: str) -> str:

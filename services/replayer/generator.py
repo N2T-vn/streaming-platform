@@ -218,12 +218,8 @@ def publish_events(events: Iterable[ReplayEvent], producer: Any, speed: float, m
                 time.sleep(delay)
 
         payload = dict(event.payload)
-        # For generated events this is deliberately the simulated send clock,
-        # not wall-clock time.  It stays 15 seconds apart while event time is
-        # 15 minutes apart.  Replay mode keeps the actual send time.
-        payload["sent_at"] = (
-            event.send_time or datetime.now(VN_TIMEZONE)
-        ).isoformat(timespec="seconds")
+        # send_time schedules replay; sent_at records the actual producer clock.
+        payload["sent_at"] = datetime.now(VN_TIMEZONE).isoformat(timespec="milliseconds")
         future = producer.send(
             event.topic,
             key=event.key,

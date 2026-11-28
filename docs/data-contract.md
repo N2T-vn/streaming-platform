@@ -50,6 +50,6 @@ Expected ranges: moisture 0–100%, soil temperature 5–60°C, EC 0–10 dS/m, 
 
 ## Identity và validation
 
-`tenant_id` không được tin từ client/device. Local development dùng mapping trong [common.py](../services/spark-jobs/common.py); production phải dùng trusted device→farm→tenant registry. Duplicates được nhận diện bằng `topic:event_id`; khi event_id thiếu, Bronze Kafka metadata được dùng làm fallback quarantine key.
+`tenant_id` không được tin từ client/device. Local development dùng mapping trong [common.py](../services/spark-jobs/common.py) và danh mục farm, block, node, station trong `data/reference/`. Silver xác minh quan hệ giữa các ID này. Registry này là dữ liệu mô phỏng và chưa xác thực danh tính nguồn gửi. Duplicates hợp lệ được nhận diện bằng `topic:event_id` trong phạm vi watermark. Record sai cấu trúc đi Quarantine trước watermark, bao gồm record thiếu event time.
 
 Ngưỡng agronomic là simulation/business assumptions dựa trên các tài liệu trong [docs/refer/](refer/), đặc biệt quy trình canh tác mè đen Bình Thuận. Không trình bày các ngưỡng mô phỏng như kết quả đo thực địa.

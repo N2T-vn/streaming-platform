@@ -16,7 +16,7 @@ from pyspark.sql.functions import (
     when,
 )
 
-from common import TENANT_BY_FARM, activity_schema, default_paths, soil_schema, topic_path_name, weather_schema
+from common import BLOCKS, FARMS, TENANT_BY_FARM, activity_schema, default_paths, soil_schema, topic_path_name, weather_schema
 
 
 def parse_topic(bronze: DataFrame, topic: str, schema, time_field: str, id_field: str, fields: list[str]) -> DataFrame:
@@ -63,13 +63,40 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
         tenant_entries.extend([lit(farm_id), lit(tenant_id)])
     tenant_map = create_map(*tenant_entries)
     combined = combined.withColumn("tenant_id", tenant_map[col("farm_id")])
+    block_entries = []
+    node_entries = []
+    station_entries = []
+    for block in BLOCKS:
+        block_entries.extend([lit(block["block_id"]), lit(block["farm_id"])])
+        node_entries.extend([lit(block["block_id"]), lit(block["node_id"])])
+    for farm in FARMS:
+        station_entries.extend([lit(farm["farm_id"]), lit(farm["station_id"])])
+    registered_farm = create_map(*block_entries)[col("block_id")]
+    registered_node = create_map(*node_entries)[col("block_id")]
+    registered_station = create_map(*station_entries)[col("farm_id")]
 
     structural_reason = (
         when(col("event_id").isNull() & col("raw_value").isNotNull(), lit("invalid_json_or_missing_event_id"))
-        .when(col("schema_version") != "1.0", lit("unsupported_schema_version"))
+        .when(col("schema_version").isNull() | (col("schema_version") != "1.0"), lit("unsupported_schema_version"))
         .when(col("event_id").isNull(), lit("missing_event_id"))
         .when(col("farm_id").isNull(), lit("missing_farm_id"))
         .when(col("tenant_id").isNull(), lit("unrecognized_farm"))
+        .when(
+            col("topic").isin("soil-readings", "farm-activities")
+            & (registered_farm.isNull() | (registered_farm != col("farm_id"))),
+            lit("unrecognized_block_or_farm"),
+        )
+        .when(
+            (col("topic") == "soil-readings")
+            & (col("node_id").isNull() | (col("node_id") != registered_node)),
+            lit("unrecognized_node"),
+        )
+        .when(
+            (col("topic") == "weather-readings")
+            & (col("station_id").isNull() | (col("station_id") != registered_station)),
+            lit("unrecognized_station"),
+        )
+        .when((col("topic") == "farm-activities") & col("activity_id").isNull(), lit("missing_activity_id"))
         .when(col("event_time").isNull(), lit("missing_or_invalid_event_time"))
         .when(
             (col("topic") == "farm-activities")
@@ -178,14 +205,19 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
 
 def write_batch(batch: DataFrame, batch_id: int, paths: dict) -> None:
     batch = batch.dropDuplicates(["dedup_key"])
-    quarantine = batch.where(col("structural_error").isNotNull()).withColumn("quarantine_reason", col("structural_error"))
-    valid = batch.where(col("structural_error").isNull()).withColumn("measurement_valid", col("measurement_invalid_reason").isNull())
+    valid = batch.withColumn("measurement_valid", col("measurement_invalid_reason").isNull())
     for topic in ("soil-readings", "weather-readings", "farm-activities"):
         topic_batch = valid.where(col("topic") == topic).drop("structural_error")
         if not topic_batch.isEmpty():
-            topic_batch.write.mode("append").parquet(str(paths["silver"] / topic_path_name(topic)))
+            topic_batch.write.mode("overwrite").parquet(
+                str(paths["silver"] / topic_path_name(topic) / f"batch-{batch_id:020d}")
+            )
+
+
+def write_quarantine(batch: DataFrame, batch_id: int, paths: dict) -> None:
+    quarantine = batch.withColumn("quarantine_reason", col("structural_error"))
     if not quarantine.isEmpty():
-        quarantine.write.mode("append").parquet(str(paths["quarantine"]))
+        quarantine.write.mode("overwrite").parquet(str(paths["quarantine"] / f"batch-{batch_id:020d}"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -210,9 +242,21 @@ def main() -> None:
         raise FileNotFoundError("Bronze dataset does not exist; start S1 and wait for its first micro-batch")
     bronze_schema = spark.read.parquet(str(paths["bronze"])).schema
     bronze = spark.readStream.schema(bronze_schema).format("parquet").load(str(paths["bronze"]))
-    prepared = prepare_silver(bronze).withWatermark("event_time", "2 hours").dropDuplicates(["dedup_key"])
-    query = prepared.writeStream.foreachBatch(lambda batch, batch_id: write_batch(batch, batch_id, paths)).option("checkpointLocation", checkpoint).trigger(processingTime=args.trigger).start()
-    query.awaitTermination()
+    prepared = prepare_silver(bronze)
+    # Invalid timestamps must be quarantined before event-time watermarking.
+    quarantine = prepared.where(col("structural_error").isNotNull())
+    valid = prepared.where(col("structural_error").isNull()).withWatermark("event_time", "2 hours").dropDuplicates(["dedup_key"])
+    quarantine_query = quarantine.writeStream.foreachBatch(
+        lambda batch, batch_id: write_quarantine(batch, batch_id, paths)
+    ).option("checkpointLocation", checkpoint + "-quarantine").trigger(processingTime=args.trigger).start()
+    valid_query = valid.writeStream.foreachBatch(
+        lambda batch, batch_id: write_batch(batch, batch_id, paths)
+    ).option("checkpointLocation", checkpoint).trigger(processingTime=args.trigger).start()
+    try:
+        spark.streams.awaitAnyTermination()
+    finally:
+        valid_query.stop()
+        quarantine_query.stop()
 
 
 if __name__ == "__main__":

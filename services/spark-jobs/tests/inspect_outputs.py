@@ -11,7 +11,7 @@ from common import default_paths, topic_path_name
 
 
 def count_if_exists(spark: SparkSession, path: Path) -> int:
-    return spark.read.parquet(str(path)).count() if path.exists() else 0
+    return spark.read.option("recursiveFileLookup", "true").parquet(str(path)).count() if path.exists() else 0
 
 
 def main() -> None:

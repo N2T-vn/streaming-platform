@@ -31,9 +31,9 @@ def build_gold(soil, weather):
     weather_agg = weather.where("event_time IS NOT NULL AND farm_id IS NOT NULL").groupBy(
         "tenant_id", "farm_id", window("event_time", "1 hour").alias("hour")
     ).agg(
-        avg("air_temp_c").alias("air_temp_avg"),
-        spark_sum("rain_mm").alias("rain_sum_mm"),
-        countDistinct("event_id").alias("weather_valid_count"),
+        avg(when(col("measurement_valid"), col("air_temp_c"))).alias("air_temp_avg"),
+        spark_sum(when(col("measurement_valid"), col("rain_mm"))).alias("rain_sum_mm"),
+        countDistinct(when(col("measurement_valid"), col("event_id"))).alias("weather_valid_count"),
     )
     joined = soil_agg.join(weather_agg, ["tenant_id", "farm_id", "hour"], "left")
     return joined.withColumn(
@@ -54,11 +54,11 @@ def main() -> None:
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
     soil_path = paths["silver"] / topic_path_name("soil-readings")
     weather_path = paths["silver"] / topic_path_name("weather-readings")
-    if not soil_path.exists() and not weather_path.exists():
-        raise FileNotFoundError("Silver soil/weather datasets do not exist; run S1 and S2 first")
+    if not soil_path.exists() or not weather_path.exists():
+        raise FileNotFoundError("Both Silver soil and weather datasets are required; run S1 and S2 first")
 
-    soil = spark.read.parquet(str(soil_path))
-    weather = spark.read.parquet(str(weather_path))
+    soil = spark.read.option("recursiveFileLookup", "true").parquet(str(soil_path))
+    weather = spark.read.option("recursiveFileLookup", "true").parquet(str(weather_path))
     gold = build_gold(soil, weather)
     gold.write.mode("overwrite").parquet(str(paths["gold"]))
     spark.stop()

@@ -80,6 +80,7 @@ services:
     volumes:
       - ../services/spark-jobs:/opt/project/services/spark-jobs
       - ../data:/opt/project/data
+      - ../tests/expected:/opt/project/tests/expected:ro
     command: ["sleep", "infinity"]
 
 volumes:

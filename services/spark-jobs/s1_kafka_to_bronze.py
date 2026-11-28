@@ -32,7 +32,7 @@ def main() -> None:
         .option("kafka.bootstrap.servers", args.bootstrap_server)
         .option("subscribe", ",".join(TOPICS))
         .option("startingOffsets", args.starting_offsets)
-        .option("failOnDataLoss", "false")
+        .option("failOnDataLoss", "true")
         .load()
     )
     bronze = source.select(

@@ -1,4 +1,30 @@
 # Spark jobs
+
+## Local baseline theo scope hiện tại
+
+S1 và S2 là Structured Streaming. B1 là batch. Chạy Kafka, Spark và generator theo phần “Chạy local” bên dưới. Dùng một storage root mới cho mỗi thí nghiệm độc lập và giữ checkpoint cùng output khi khởi động lại. Chỉ chạy một writer cho mỗi root.
+
+S2 đối chiếu farm, block, node và station với danh mục trong `data/reference/`, sau đó gắn tenant theo registry local. Record sai cấu trúc đi vào Quarantine trước watermark. Silver và Quarantine ghi theo ID micro-batch để khi Spark thử lại cùng batch, output batch được ghi lại. Parquet chưa có transaction nguyên tử giữa các topic. Watermark giới hạn việc xử lý sự kiện quá trễ và khả năng deduplicate. Cần kiểm thử phục hồi riêng trước khi kết luận về mất hoặc trùng dữ liệu.
+
+Với phiên bản S2 trước khi tách query Quarantine, khởi tạo một storage root và checkpoint mới để chạy pipeline này. Không chạy query S2 mới trên cùng checkpoint và output của phiên bản cũ.
+
+Đọc Gold cho một tenant bằng công cụ local:
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/query_gold.py --tenant TEN-001
+```
+
+Tham số tenant chọn dữ liệu cho thí nghiệm, chưa cung cấp xác thực hay phân quyền. X.509, IoT Core, MSK, S3 Delta, Terraform và thí nghiệm cloud vẫn thuộc các mốc tiếp theo trong `docs/scope.md`.
+
+Để đối chiếu fixture seed 42, dùng storage root và checkpoint mới, chạy S1 với `--starting-offsets latest`, chờ S1 sẵn sàng, rồi phát bằng generator với `--ticks 4 --seed 42 --start-at 2026-01-10T08:00:00+07:00`. Chạy S2 và đợi xử lý xong, dừng S1/S2, rồi chạy B1. Với cùng storage root, chạy:
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root data/lakehouse-local
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/test_scope_regressions.py
+```
 +
 ## Cách đọc README theo data flow
 
@@ -88,8 +114,8 @@ Job: s2_bronze_to_silver.py
 6. Map farm_id sang tenant_id.
 7. Tạo structural_error và measurement_invalid_reason.
 8. Tạo dedup_key.
-9. Áp dụng watermark event_time hai giờ và dropDuplicates.
-10. write_batch ghi lỗi cấu trúc vào Quarantine, record còn lại vào Silver theo topic.
+9. Ghi lỗi cấu trúc vào Quarantine bằng query và checkpoint riêng.
+10. Áp dụng watermark event_time hai giờ và dropDuplicates cho record hợp lệ, rồi ghi Silver theo topic.
 
 Các ngưỡng hiện tại của soil là moisture 0–100%, soil temperature 5–60°C, EC 0–10 dS/m, battery 2.8–4.2V và RSSI -140 đến -30 dBm. Weather dùng air temperature -50–60°C, humidity 0–100%, rain 0–150 mm, wind 0–60 m/s và solar radiation 0–1400 W/m². Đây là ngưỡng kiểm tra kỹ thuật/simulation assumption, không phải kết luận nông học cho mọi ruộng.
 
@@ -262,8 +288,8 @@ details có thể khác cấu trúc theo loại hoạt động, nên S2 giữ ra
 
 - parse_topic: lọc một topic, parse raw_value theo schema riêng, giữ metadata và đổi trường thời gian thành event_time.
 - prepare_silver: parse ba topic, bổ sung cột null, unionByName, map farm sang tenant, tạo các cột lỗi và dedup_key.
-- write_batch: chạy cho từng micro-batch, loại duplicate trong batch, đưa structural error vào Quarantine, gắn measurement_valid và ghi Silver theo topic.
-- main: đọc Bronze streaming với schema Parquet đã suy ra trước, áp dụng watermark hai giờ, deduplicate và khởi chạy query với checkpoint.
+- write_batch: chạy cho từng micro-batch hợp lệ, loại duplicate trong batch, gắn measurement_valid và ghi Silver theo topic.
+- main: đọc Bronze streaming với schema Parquet đã suy ra trước, chạy query Quarantine và query Silver với checkpoint riêng. Query Silver áp dụng watermark hai giờ và deduplicate.
 
 structural_error có nghĩa record không đáng tin về cấu trúc/identity, ví dụ JSON hỏng, thiếu event ID, farm không có registry hoặc thiếu thời gian. measurement_invalid_reason chỉ ra giá trị đo bất thường. Hai loại lỗi này cố ý được xử lý khác nhau để không làm mất dữ liệu có thể hữu ích cho audit.
 
