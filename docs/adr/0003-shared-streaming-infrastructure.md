@@ -24,7 +24,7 @@ Nền tảng phục vụ nhiều khách hàng (chủ trang trại), mỗi khách
 
 - **Tích cực:** chi phí và vận hành không tăng theo số khách hàng; một pipeline để kiểm thử.
 - **Tiêu cực:**
-  - Kafka partition và S3 prefix **không** là ranh giới bảo mật; một lỗi ở backend có thể làm lộ dữ liệu khách hàng khác. Kiểm thử tách dữ liệu là bắt buộc ([architecture.md](../architecture.md#multi-tenancy-và-authorization)).
+  - Kafka partition và S3 prefix **không** là ranh giới bảo mật; một lỗi ở backend có thể làm lộ dữ liệu khách hàng khác. Kiểm thử tách dữ liệu là bắt buộc ([architecture.md](../architecture.md#4-cách-ly-tenant)).
   - Một khách hàng gửi lưu lượng bất thường ảnh hưởng tới khách hàng khác (noisy neighbor); Phase 1 không có giới hạn lưu lượng theo khách hàng.
   - Xóa dữ liệu một khách hàng cần thao tác trên bảng dùng chung (phân vùng `tenant_id` giúp việc này).
 

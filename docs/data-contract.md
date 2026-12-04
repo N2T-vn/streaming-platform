@@ -8,15 +8,34 @@ JSON Schema máy đọc được trong [schemas/](../schemas/) và fixtures tron
 
 | Topic | Bên ghi | Key | Nội dung |
 |---|---|---|---|
-| `soil-readings` | Generator/Replayer | `block_id` | Soil sensor reading |
-| `weather-readings` | Generator/Replayer | `farm_id` | Weather station reading |
-| `farm-activities` | Generator/Replayer | `block_id` | Farm activity |
+| `soil-readings` | Generator (local) / IoT Rule (cloud) | `block_id` | Soil sensor reading |
+| `weather-readings` | Generator (local) / IoT Rule (cloud) | `farm_id` | Weather station reading |
+| `farm-activities` | Generator (local) / IoT Rule (cloud) | `block_id` | Farm activity |
 | `block-metrics` | Spark, khi output topic được bật | `block_id` | Hourly block metrics |
-| `alerts` | Spark, khi alert job được bật | `block_id` | Alert events |
+| `alerts` | Tùy chọn (P1); Phase 1 ghi cảnh báo vào bảng Gold `block_alerts` | `block_id` | Alert events |
 
-Input topics là phần đang được generator và S1 sử dụng. `block-metrics` và `alerts` là output contract; local B1 hiện ghi Gold Parquet.
+Input topics là phần đang được generator và S1 sử dụng. `block-metrics` và `alerts` là output contract dự phòng; Phase 1 không bắt buộc publish kết quả ngược vào Kafka — B1 ghi Gold vào lakehouse.
 
-Kafka dùng JSON UTF-8, retention local mặc định 7 ngày, một broker/replication factor 1. Replayer dùng `acks=all`, Kafka key dạng UTF-8 và header `schema_version`; `sent_at` là thời gian gửi thật, không phải event time.
+Kafka dùng JSON UTF-8. Local: retention mặc định 7 ngày, một broker, replication factor 1. Amazon MSK: 3 partition mỗi topic, replication factor 2, retention 24 giờ (chốt sau pilot); `auto.create.topics.enable=false`, topic được tạo thủ công. Replayer dùng `acks=all`, Kafka key dạng UTF-8 và header `schema_version`; `sent_at` là thời gian gửi thật, không phải event time.
+
+## MQTT (AWS IoT Core)
+
+Ở chế độ cloud, mỗi farm có một gateway (IoT thing) publish thay cho các node của farm đó.
+
+| Thành phần | Quy ước |
+|---|---|
+| MQTT topic | `sesame/{farm_id}/{stream}`, với `stream` ∈ `soil-readings`, `weather-readings`, `farm-activities` |
+| Client ID | Tên IoT thing của gateway |
+| QoS | 1 (at-least-once) — bản trùng là hành vi dự kiến |
+| Payload | Đúng schema của topic tương ứng, không đổi so với chế độ local |
+| IoT Policy | Gateway chỉ được publish vào `sesame/{farm_id của thing}/*` |
+
+IoT Rule (một rule cho mỗi stream) chuyển payload vào Kafka topic cùng tên và **bổ sung hai trường tùy chọn**:
+
+- `ingest_client_id`: client ID đã xác thực của gateway (`clientid()`), dùng để S2 kiểm tra nguồn gửi khớp `farm_id` trong registry.
+- `iot_received_at_ms`: thời điểm IoT Core nhận message (`timestamp()`, epoch milliseconds), dùng để đo độ trễ truyền dẫn.
+
+Hai trường này vắng mặt ở chế độ local; schema phải cho phép chúng là optional. Message không chuyển được vào MSK được error action ghi vào `s3://<bucket>/iot-errors/`.
 
 ## Event fields
 
@@ -46,7 +65,21 @@ Expected ranges: moisture 0–100%, soil temperature 5–60°C, EC 0–10 dS/m, 
 
 - **Bronze:** raw payload nguyên bản, topic, partition, offset, Kafka timestamp, key, ingestion timestamp, event/schema identity; không deduplicate và không loại invalid measurement.
 - **Silver:** typed fields, normalized timestamp, trusted `tenant_id`, lineage về Bronze, `dedup_key`, `measurement_invalid_reason` và `measurement_valid`. JSON hỏng, thiếu identity/time, schema không hỗ trợ hoặc farm không có registry đi Quarantine.
-- **Gold:** `tenant_id`, `farm_id`, `block_id`, `window_start`, `window_end`, soil avg/min/max, soil temperature/EC avg, valid/invalid counts, completeness, weather temperature avg, rain sum và weather sample count. Không có weather data phải là null; không biến thành rainfall zero.
+- **Gold `block_hourly_metrics`:** `tenant_id`, `farm_id`, `block_id`, `window_start`, `window_end`, soil avg/min/max, soil temperature/EC avg, valid/invalid counts, completeness, weather temperature avg, rain sum và weather sample count; bổ sung `variety_code`, `days_after_sowing`, `crop_stage` (P0-13). Không có weather data phải là null; không biến thành rainfall zero.
+- **Gold `block_alerts`:** cảnh báo nông học do B1 tính, cột theo [`alert.v1`](../schemas/alert.v1.schema.json) cộng `tenant_id`; `alert_id` xác định (deterministic) từ `block_id` + `alert_type` + `window_start` để chạy lại không tạo cảnh báo trùng.
+
+## Phân tích cây mè trong Gold (P0-13)
+
+| Kết quả | Cách tính | Nguồn tham chiếu |
+|---|---|---|
+| `days_after_sowing` | `date(window_start) − sowing_date` của block | `blocks.json` |
+| `crop_stage` | Khoảng `from_das`–`to_das` chứa `days_after_sowing`; ngoài khoảng → `pre_sowing` hoặc `post_harvest` | `varieties.json` theo `variety_code` |
+| Cảnh báo `drought_at_flowering` | `crop_stage` ∈ {`flowering`, `capsule`} **và** `soil_moisture_avg` thấp hơn ngưỡng khô hạn trong ≥ 2 giờ liên tiếp; `critical` nếu dưới wilting point | `field_capacity_pct`, `wilting_point_pct` trong `blocks.json` |
+| Cảnh báo `waterlogging` | `soil_moisture_avg` ≥ ngưỡng úng trong ≥ 3 giờ liên tiếp; `critical` nếu `drainage = poor` | `field_capacity_pct`, `drainage` trong `blocks.json`; `rain_sum_mm` ghi vào evidence |
+
+Ngưỡng khô hạn: `wilting_point + 0.5 × (field_capacity − wilting_point)` (đã cạn khoảng một nửa lượng nước hữu hiệu; 28% với đất phù sa trong `blocks.json`). Ngưỡng úng: `field_capacity + 10` điểm phần trăm (48%) — cao hơn đỉnh đường cong độ ẩm ngày bình thường của Generator (khoảng FC + 8) để không sinh cảnh báo giả. Cả hai là **giả định mô phỏng**, cấu hình ở đầu [`agronomy.py`](../services/spark-jobs/agronomy.py), được chốt ở mục 10 của [scope](scope.md) và đối chiếu tài liệu trong `docs/refer/`.
+
+Mỗi đợt bất thường chỉ sinh **một** cảnh báo, tại giờ đầu tiên đủ số giờ liên tiếp; giờ thiếu dữ liệu ngắt đợt. Ground truth: Generator `--scenario agronomic-alerts` (xem [replayer README](../services/replayer/README.md)), kết quả mong đợi ở [`tests/expected/scenario-agronomic-alerts-seed-42.json`](../tests/expected/scenario-agronomic-alerts-seed-42.json).
 
 ## Identity và validation
 

@@ -33,6 +33,42 @@ VN_TIMEZONE = timezone(timedelta(hours=7))
 
 
 @dataclass(frozen=True)
+class SoilAnomaly:
+    """Ground truth: hold one block's soil moisture at a fixed level."""
+
+    block_id: str
+    alert_type: str
+    first_tick: int
+    last_tick: int  # inclusive
+    moisture_level: float
+
+
+# Scenario "agronomic-alerts" needs --start-at inside the 2025-2026 season so
+# that DT-TMU-01-B01 (DH-1, sown 2025-12-04) is flowering, for example
+# 2026-01-10T08:00:00+07:00 (37 days after sowing).  Ticks 4-15 cover the
+# event-time hours 09:00, 10:00 and 11:00.
+SCENARIOS: dict[str, tuple[SoilAnomaly, ...]] = {
+    "normal": (),
+    "agronomic-alerts": (
+        SoilAnomaly("DT-TMU-01-B01", "drought_at_flowering", 4, 15, 22.0),
+        SoilAnomaly("DT-CLA-02-B02", "waterlogging", 4, 15, 52.0),
+    ),
+}
+
+
+def scenario_min_ticks(scenario: str) -> int:
+    anomalies = SCENARIOS[scenario]
+    return max((anomaly.last_tick + 1 for anomaly in anomalies), default=1)
+
+
+def moisture_override(anomalies: tuple[SoilAnomaly, ...], block_id: str, tick: int) -> float | None:
+    for anomaly in anomalies:
+        if anomaly.block_id == block_id and anomaly.first_tick <= tick <= anomaly.last_tick:
+            return anomaly.moisture_level
+    return None
+
+
+@dataclass(frozen=True)
 class ReplayEvent:
     topic: str
     key: str
@@ -100,17 +136,33 @@ def load_events(data_dir: Path) -> list[ReplayEvent]:
     return events
 
 
-def soil_event(block_id: str, event_time: datetime, rng: random.Random, tick: int, send_time: datetime) -> ReplayEvent:
+def soil_event(
+    block_id: str,
+    event_time: datetime,
+    rng: random.Random,
+    tick: int,
+    send_time: datetime,
+    moisture_level: float | None = None,
+) -> ReplayEvent:
+    """Build one soil reading.
+
+    ``moisture_level`` replaces the normal daily moisture curve while keeping
+    the same random noise.  The random calls happen in exactly the same order
+    as before, so scenario data never changes the other generated values.
+    """
     farm_id = block_id.rsplit("-B", 1)[0]
     daily_wave = 2 * math.pi * (tick % 96) / 96
+    event_id = deterministic_event_id(rng)
+    moisture_noise = rng.gauss(0, 1.2)
+    moisture_base = 38 + 8 * math.sin(daily_wave) if moisture_level is None else moisture_level
     payload = {
         "schema_version": "1.0",
-        "event_id": deterministic_event_id(rng),
+        "event_id": event_id,
         "node_id": f"SN-{block_id}",
         "farm_id": farm_id,
         "block_id": block_id,
         "measured_at": event_time.isoformat(timespec="seconds"),
-        "soil_moisture_pct": round(clamp(38 + 8 * math.sin(daily_wave) + rng.gauss(0, 1.2), 0, 100), 2),
+        "soil_moisture_pct": round(clamp(moisture_base + moisture_noise, 0, 100), 2),
         "soil_temp_c": round(clamp(28 + 3 * math.sin(daily_wave) + rng.gauss(0, 0.5), 5, 60), 2),
         "soil_ec_ds_m": round(clamp(0.65 + rng.gauss(0, 0.08), 0, 10), 2),
         "battery_v": round(clamp(4.05 - tick * 0.001 + rng.gauss(0, 0.01), 2.8, 4.2), 2),
@@ -181,10 +233,16 @@ def generate_events(
     send_interval_seconds: int,
     seed: int,
     activity_every: int,
+    scenario: str = "normal",
 ) -> list[ReplayEvent]:
     """Generate events with independent sensor and producer clocks."""
     if min(ticks, event_interval_seconds, send_interval_seconds, activity_every) <= 0:
         raise ValueError("ticks, intervals, and activity-every must be greater than 0")
+    if scenario not in SCENARIOS:
+        raise ValueError(f"unknown scenario {scenario!r}; choose one of {', '.join(SCENARIOS)}")
+    if ticks < scenario_min_ticks(scenario):
+        raise ValueError(f"scenario {scenario!r} needs at least {scenario_min_ticks(scenario)} ticks")
+    anomalies = SCENARIOS[scenario]
 
     rng = random.Random(seed)
     events: list[ReplayEvent] = []
@@ -192,7 +250,10 @@ def generate_events(
         event_time = event_start + timedelta(seconds=tick * event_interval_seconds)
         send_time = send_start + timedelta(seconds=tick * send_interval_seconds)
         events.extend(weather_event(farm, event_time, rng, tick, send_time) for farm in FARMS)
-        events.extend(soil_event(block, event_time, rng, tick, send_time) for block in BLOCKS)
+        events.extend(
+            soil_event(block, event_time, rng, tick, send_time, moisture_override(anomalies, block, tick))
+            for block in BLOCKS
+        )
         if tick % activity_every == 0:
             block = BLOCKS[(tick // activity_every) % len(BLOCKS)]
             events.append(activity_event(block, event_time, rng, tick, send_time))
@@ -257,6 +318,24 @@ def write_generated_events(events: Iterable[ReplayEvent], output_dir: Path) -> N
             handle.close()
 
 
+def write_ground_truth(scenario: str, event_start: datetime, event_interval_seconds: int, output_dir: Path) -> None:
+    """Record which anomalies a scenario injected, in event time."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    interval = timedelta(seconds=event_interval_seconds)
+    anomalies = [
+        {
+            "block_id": anomaly.block_id,
+            "expected_alert_type": anomaly.alert_type,
+            "moisture_level_pct": anomaly.moisture_level,
+            "first_event_time": (event_start + anomaly.first_tick * interval).isoformat(timespec="seconds"),
+            "last_event_time": (event_start + anomaly.last_tick * interval).isoformat(timespec="seconds"),
+        }
+        for anomaly in SCENARIOS[scenario]
+    ]
+    document = {"scenario": scenario, "event_start": event_start.isoformat(timespec="seconds"), "anomalies": anomalies}
+    (output_dir / "ground-truth.json").write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("generate", "replay"), default="generate")
@@ -273,6 +352,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start-at", default=None, help="Event start time, ISO-8601 with timezone")
     parser.add_argument("--send-start-at", default=None, help="Simulated producer start time, ISO-8601 with timezone")
     parser.add_argument("--write-dir", type=Path, default=None, help="Write generated JSONL payloads to this directory")
+    parser.add_argument(
+        "--scenario",
+        choices=tuple(SCENARIOS),
+        default="normal",
+        help="Inject ground-truth anomalies; agronomic-alerts needs >=16 ticks and --start-at inside the season",
+    )
     return parser
 
 
@@ -294,6 +379,7 @@ def main() -> int:
             send_interval_seconds=args.send_interval_seconds,
             seed=args.seed,
             activity_every=args.activity_every,
+            scenario=args.scenario,
         )
     else:
         events = load_events(args.data_dir)
@@ -303,6 +389,8 @@ def main() -> int:
         print(f"  {topic}: {sum(event.topic == topic for event in events)}")
     if args.write_dir is not None:
         write_generated_events(events, args.write_dir)
+        if args.mode == "generate" and args.scenario != "normal":
+            write_ground_truth(args.scenario, event_start, args.event_interval_seconds, args.write_dir)
         print(f"Wrote generated fixtures to {args.write_dir}")
     if args.dry_run:
         return 0

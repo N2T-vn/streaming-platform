@@ -26,6 +26,8 @@ with (REFERENCE_DIR / "farms.json").open(encoding="utf-8") as file:
     FARMS = json.load(file)["farms"]
 with (REFERENCE_DIR / "blocks.json").open(encoding="utf-8") as file:
     BLOCKS = json.load(file)["blocks"]
+with (REFERENCE_DIR / "varieties.json").open(encoding="utf-8") as file:
+    VARIETIES = json.load(file)["varieties"]
 
 
 def topic_path_name(topic: str) -> str:
@@ -92,5 +94,6 @@ def default_paths(root: str | Path) -> dict[str, Path]:
         "silver": base / "silver",
         "quarantine": base / "quarantine",
         "gold": base / "gold" / "block_hourly_metrics",
+        "gold_alerts": base / "gold" / "block_alerts",
         "checkpoints": base / "checkpoints",
     }

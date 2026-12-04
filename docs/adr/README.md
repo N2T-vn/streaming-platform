@@ -7,7 +7,9 @@ ADR ghi lại các quyết định kiến trúc quan trọng: bối cảnh, lự
 | [0001](0001-use-amazon-s3.md) | Dùng Amazon S3 thay cho MinIO | Accepted | 2026-11-18 |
 | [0002](0002-use-delta-lake.md) | Delta Lake là định dạng bảng duy nhất của lakehouse | Accepted | 2026-11-18 |
 | [0003](0003-shared-streaming-infrastructure.md) | Dùng chung Kafka và Spark cho mọi khách hàng | Accepted | 2026-11-20 |
-| [0004](0004-operational-postgresql.md) | PostgreSQL cho dữ liệu vận hành và serving ban đầu | Accepted | 2026-11-20 |
+| [0004](0004-operational-postgresql.md) | PostgreSQL cho dữ liệu vận hành và serving ban đầu | Superseded by 0006 | 2026-11-20 |
+| [0005](0005-cloud-streaming-iot-core-msk.md) | AWS IoT Core và Amazon MSK cho tầng truyền dẫn | Accepted | 2026-11-30 |
+| [0006](0006-reduce-application-layer.md) | Giản lược lớp ứng dụng, bỏ PostgreSQL và website khỏi P0 | Accepted | 2026-11-30 |
 
 ## Mẫu
 

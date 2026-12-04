@@ -6,7 +6,11 @@
 >
 > **Ưu tiên nghiên cứu:** **Cloud data streaming** từ tiếp nhận dữ liệu, phân phối luồng, xử lý streaming/batch, lưu trữ lakehouse, đến đo lường hiệu năng/chi phí. **Không lấy xây dựng website làm trọng tâm.**
 >
-> **Thay đổi so với bản trước:** Ưu tiên **AWS IoT Core + Amazon MSK Provisioned + Amazon S3**, thay cho Kafka tự vận hành trên EC2. Spark vẫn chạy trên compute do nhóm quản lý (EC2 hoặc môi trường kiểm thử có thể tái lập) để tránh đưa thêm một dịch vụ managed Spark trước khi có bằng chứng cần thiết. Đây là kiến trúc đề xuất và phải qua cost/compatibility pilot.
+> **Thay đổi so với bản trước:** Ưu tiên **AWS IoT Core + Amazon MSK Provisioned + Amazon S3**, thay cho Kafka tự vận hành trên EC2. Spark chạy trên **EC2 trong cùng VPC với MSK** (MSK không mở ra Internet nên Spark ở máy local không kết nối trực tiếp được) để tránh đưa thêm một dịch vụ managed Spark trước khi có bằng chứng cần thiết. Đây là kiến trúc đề xuất và phải qua cost/compatibility pilot.
+>
+> **Cách triển khai cloud:** dựng thử **thủ công trên AWS Console** trước để kiểm chứng cấu hình (ghi lại từng thiết lập), sau đó mới mã hóa bằng Terraform.
+>
+> **Đối chiếu đề cương:** sáu yêu cầu của đề tài được ánh xạ tới tài liệu và hạng mục trong [research/README.md](research/README.md). Trọng tâm kỹ thuật vẫn là truyền dẫn, lưu trữ, phân tích trên cloud; YC1 (loại dữ liệu), YC4 (AI agent), YC6 (phân tích cây mè) được đáp ứng ở mức nghiên cứu + nguyên mẫu tối thiểu, không được kéo lùi tiến độ phần cloud.
 
 ## 1. Bài toán và câu hỏi nghiên cứu
 
@@ -60,18 +64,22 @@ Synthetic Generator / Replayer
 | P0-06 | S2 Streaming → Silver | Spark readStream Bronze, parse/schema validate, xác minh tenant/device, normalize, xử lý duplicate, event-time và quality flags/quarantine; không trộn tenant |
 | P0-07 | B1 Batch → Gold | Spark batch đọc Silver, hourly block metrics cho soil và weather, join aggregate theo farm + window; rerun không tạo dòng trùng; kết quả khớp expected fixtures |
 | P0-08 | Cloud Data Lakehouse | Spark đọc/ghi **Delta tables trên Amazon S3** cho Bronze, Silver, Gold, checkpoint phù hợp; định nghĩa writer ownership và test restart/reprocessing |
-| P0-09 | Infrastructure & security | Terraform cho MSK, IoT Core, S3, VPC/IAM và EC2 Spark tối thiểu; secret/certificate handling an toàn, không commit khóa; runbook tạo/hủy compute có kiểm soát và giữ dữ liệu cần thiết |
+| P0-09 | Infrastructure & security | Pilot thủ công trên AWS Console có ghi lại cấu hình, sau đó Terraform cho MSK, IoT Core, S3, VPC/IAM, KMS/Secrets Manager và EC2 Spark tối thiểu; secret/certificate handling an toàn, không commit khóa; runbook tạo/hủy compute có kiểm soát và giữ dữ liệu cần thiết |
 | P0-10 | Cloud streaming evaluation | Thí nghiệm có baseline và nhiều load levels: correctness, end-to-end latency, Kafka lag, throughput, Spark batch duration, S3 file/byte counts, error/retry/recovery; ghi nhận cấu hình phần cứng, version, region, số lần lặp |
-| P0-11 | Cost evaluation | Dự toán trước khi triển khai, ghi nhận thời gian sử dụng và chi phí IoT Core, **MSK Provisioned (broker-hours + storage)**, EC2/EBS, S3, VPC networking, secrets; báo cáo cost per workload và hạn chế |
+| P0-11 | Cost evaluation | Dự toán trước khi triển khai, ghi nhận thời gian sử dụng và chi phí IoT Core, **MSK Provisioned (broker-hours + storage)**, EC2/EBS, S3, VPC networking, KMS key, secrets; báo cáo cost per workload và hạn chế |
 | P0-12 | Evidence & reproducibility | Unit/integration tests, scripts, sample outputs, đồ thị kết quả, tài liệu hạn chế; chứng minh có thể chạy lại thí nghiệm mà không cần UI |
+| P0-13 | Phân tích cây mè (YC6) | B1 bổ sung `days_after_sowing`, `crop_stage` theo giống và ngày gieo; bảng Gold `block_alerts` với hai cảnh báo `drought_at_flowering` và `waterlogging` theo ngưỡng mô phỏng có nguồn tham chiếu; Generator có kịch bản ground truth; chạy lại không tạo cảnh báo trùng — xem [data-contract](data-contract.md#phân-tích-cây-mè-trong-gold-p0-13) |
+| P0-14 | AI agent tối thiểu (YC4) | Tool-calling agent dạng CLI đọc Gold + dữ liệu tham chiếu qua tool có tham số, tenant cố định khi khởi tạo; tool tests không cần LLM; bộ 20–30 câu hỏi chuẩn có kết quả đo; không rò rỉ dữ liệu chéo tenant — xem [research/04-ai-agent.md](research/04-ai-agent.md) |
+| P0-15 | Tài liệu nghiên cứu (YC1, YC2) | Phân loại dữ liệu vùng trồng và so sánh kiến trúc dữ liệu lớn, chốt kiến trúc lakehouse — [research/](research/README.md) |
 
 **P0 là yêu cầu cốt lõi**, nhưng MSK là yếu tố chi phí/khả thi có thể cần cân nhắc theo giai đoạn. Nếu không đủ ngân sách, phải báo cáo ràng buộc và xin phê duyệt chính thức trước khi thay đổi scope; không được tự tuyên bố đã hoàn thành MSK bằng Kafka Docker.
 
 ## 4. Giảm tải lớp website
 
-**Không bắt buộc** xây dựng website hoàn chỉnh, tự đăng ký, quản lý nông trại qua UI, realtime WebSocket, chatbot, màn hình quản trị, hay alert workflow. Kết quả phân tích và khả năng cách ly tenant có thể chứng minh qua:
+**Không bắt buộc** xây dựng website hoàn chỉnh, tự đăng ký, quản lý nông trại qua UI, realtime WebSocket, chatbot web, màn hình quản trị, hay alert workflow (gửi thông báo). Kết quả phân tích và khả năng cách ly tenant có thể chứng minh qua:
 
 - **CLI hoặc notebook** đọc Gold bằng Spark/DuckDB hoặc query tool có kiểm soát;
+- **AI agent dạng CLI** (P0-14) gọi các tool đọc Gold theo tenant;
 - Báo cáo/tệp JSON minh họa kết quả từ các tenant riêng biệt;
 - Tối đa **một trang web đơn giản chỉ đọc** (P1) nếu cần demo trực quan.
 
@@ -80,11 +88,10 @@ Synthetic Generator / Replayer
 ## 5. P1 – Chỉ làm sau khi P0 ổn định
 
 - Viewer tối giản cho latest status và Gold hourly chart, không cần full-stack CRUD.
-- Hai cảnh báo dựa trên ngưỡng mô phỏng (low soil moisture, waterlogging risk), có ground truth; không cần hệ thống notifications.
-- Phân tích activity compliance, daily Gold, crop-stage proxy (có ghi rõ giả định).
+- Phân tích activity compliance theo `protocol.json`, daily Gold, các cảnh báo khác (`sensor_stuck`, `node_offline`, `low_battery`).
 - Compaction/Delta maintenance nâng cao và khảo sát file layout.
 - So sánh MSK broker configurations, scaling brokers/partitions, managed Spark (chỉ nếu ngân sách và thời gian đủ).
-- AI chatbot có tool-scoped access, không phải yêu cầu đánh giá cloud streaming.
+- Mở rộng agent: đọc Gold trên S3, tool tuân thủ quy trình, tích hợp vào viewer; agent không phải đối tượng đánh giá cloud streaming.
 
 ## 6. Phương pháp đánh giá
 
@@ -96,7 +103,9 @@ Synthetic Generator / Replayer
 | E4 | Restart/recovery | Thời gian phục hồi, missing logical records, duplicate outputs, checkpoint behavior | Không phải thử nghiệm S3/MSK SLA hoặc HA toàn hệ thống |
 | E5 | S3/Delta behavior | Write/read duration, file sizes/count, data expansion, batch recomputation | Tránh đồng nhất hóa S3 với filesystem POSIX |
 | E6 | Cloud cost | Chi phí theo cấu phần, giờ cluster/broker chạy, chi phí trên 1M records | Không coi kết quả demo ngắn là production TCO |
-| E7 | Security / tenant provenance | Unauthorized MQTT publish blocked, device-to-tenant mapping, cross-tenant query tests nếu có query interface | Không suy từ Kafka partition ra tenant isolation |
+| E7 | Security / tenant provenance | Unauthorized MQTT publish blocked, device-to-tenant mapping, cross-tenant tests qua query CLI và agent tools | Không suy từ Kafka partition ra tenant isolation |
+| E8 | Phân tích cây mè | Cảnh báo phát hiện so với ground truth của kịch bản (đúng/sai/bỏ sót), `crop_stage` đúng theo ngày gieo | Ngưỡng là giả định mô phỏng, không phải kết quả nông học thực địa |
+| E9 | AI agent | Tỉ lệ chọn đúng tool, tỉ lệ đúng số liệu, tỉ lệ rò rỉ chéo tenant (phải bằng 0) trên bộ câu hỏi chuẩn | Không phải đánh giá cloud streaming; kết quả phụ thuộc LLM được chọn |
 
 Dùng `publish_at` theo đồng hồ thực cho latency, `event_time` cho xử lý nông học, tách rõ dữ liệu mô phỏng tăng tốc với thời gian thật. Ghi lại seed, input workload, version, instance type, broker config, number of partitions, Kafka retention, Spark triggers, location/network của generator, sample count và AWS region. Thực nghiệm baseline phải minh bạch sự khác nhau giữa phần cứng và đường mạng.
 
@@ -105,20 +114,22 @@ Dùng `publish_at` theo đồng hồ thực cho latency, `event_time` cho xử l
 1. **M0 — Contract freeze:** thực tế topic names/schema, device registry, event-time/tenant rules, fixtures và acceptance tests.
 2. **M1 — Local reference pipeline:** S1/S2/B1 chạy đúng; local Parquet/JSON để debug; Kafka Docker làm baseline.
 3. **M2 — S3 Delta integration:** S1/S2/B1 ghi/đọc Delta trên S3, checkpoints và recovery test.
+   - **M2a — Phân tích cây mè (song song):** `crop_stage`, hai cảnh báo trong B1, kịch bản ground truth cho Generator.
 4. **M3 — Cloud ingest & broker:** MQTT simulator → IoT Core → MSK Provisioned; security/config/secret và Kafka ingestion checks.
 5. **M4 — Cloud compute integration:** Spark trên EC2 kết nối MSK và S3, toàn tuyến end-to-end.
-6. **M5 — Experiments & report:** E1–E7, cost accounting, đánh giá trade-offs, failure modes và giới hạn.
-7. **M6 — Optional demo:** viewer tối giản, báo cáo lịch sử, chatbot nếu còn thời gian.
+   - **M4a — AI agent (song song, không nằm trên đường găng):** lớp tool, vòng lặp agent CLI, bộ câu hỏi đánh giá.
+6. **M5 — Experiments & report:** E1–E9, cost accounting, đánh giá trade-offs, failure modes và giới hạn.
+7. **M6 — Optional demo:** viewer tối giản, báo cáo lịch sử nếu còn thời gian.
 
 ## 8. Phân chia công việc
 
 | Role | Trọng tâm | Bàn giao |
 |---|---|---|
 | Cloud/DevOps | IoT Core, MSK, S3, VPC/IAM/Secrets, EC2 Spark, Terraform, monitoring/cost | Infra configs + runbooks + benchmark evidence |
-| Data/Spark (phân công giữa nhóm) | Generator, event schemas, S1/S2/B1, data quality, Gold correctness | Jobs + fixtures + tests + documented outputs |
-| Application/Validation (phân công giữa nhóm) | Data access/provenance tests, tenant query boundary, visualization tùy chọn | Query tools/scripts + validation artifacts |
+| Data/Spark (phân công giữa nhóm) | Generator (gồm kịch bản ground truth), event schemas, S1/S2/B1, data quality, Gold correctness, `crop_stage` và cảnh báo (P0-13) | Jobs + fixtures + tests + documented outputs |
+| AI agent & Validation (phân công giữa nhóm, phù hợp vai trò AI) | Lớp tool đọc Gold, agent CLI, bộ câu hỏi đánh giá (P0-14); data access/provenance tests, tenant query boundary | Agent + tool tests + kết quả E7/E9 |
 
-Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI, nhưng cần **giao lại việc cụ thể theo Cloud Streaming**, không buộc hai người dành phần lớn công sức cho website/chatbot.
+Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI, nhưng cần **giao lại việc cụ thể theo Cloud Streaming**, không buộc hai người dành phần lớn công sức cho website.
 
 ## 9. Definition of Done
 
@@ -129,17 +140,23 @@ Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI,
 - [ ] Có bài đo truyền dẫn, throughput, storage behavior và chi phí với baseline tương ứng.
 - [ ] Có Terraform/runbook phù hợp, kiểm soát secrets, không public S3/Kafka tùy tiện.
 - [ ] Không suy diễn cloud autoscaling, HA end-to-end hoặc production readiness khi chưa kiểm thử.
-- [ ] Website/chatbot không phải điều kiện nghiệm thu.
+- [ ] Có `crop_stage` và hai cảnh báo nông học trong Gold, đối chiếu đúng với ground truth của kịch bản (E8).
+- [ ] Có agent CLI tối thiểu với tool tests và kết quả trên bộ câu hỏi chuẩn, không rò rỉ chéo tenant (E9).
+- [ ] Có tài liệu nghiên cứu YC1, YC2, YC4 trong `docs/research/`.
+- [ ] Website và chatbot web không phải điều kiện nghiệm thu.
 
 ## 10. Quyết định cần chốt qua pilot
 
 1. **MSK Provisioned** broker type/count, retention, partitions, region; ước tính chi phí có thể chấp nhận.
 2. Security: IoT Rule Kafka action tương thích SASL/SCRAM, Secrets Manager, VPC destination; điều kiện quay lại test khi provisioning thất bại.
-3. Topology/device identity: mỗi node một certificate hay gateway theo farm; mapping tenant/farm/block; hoạt động do backend sinh có cần đi qua IoT Core hay không.
+3. Topology/device identity: đề xuất **một gateway thing cho mỗi farm** (thay vì mỗi node một certificate); mapping tenant/farm/block; hoạt động do backend sinh có cần đi qua IoT Core hay không.
 4. Khoảng replay thử nghiệm, tối đa peak messages/s, giá trị lag mục tiêu, số lần lặp benchmark.
 5. Delta/S3 transaction ownership: Spark driver/writers/checkpoints, rerun Gold, small file management.
 6. Chi phí AWS tối đa và cơ chế dừng cluster, giữ lại dữ liệu S3, hạn chế rủi ro tài nguyên tồn tại sau demo.
 7. Cơ chế quan sát kết quả: CLI/notebook hay viewer read-only; thống nhất không biến thành subproject website.
+8. Ngưỡng cảnh báo `drought_at_flowering` và `waterlogging` (đề xuất trong [data-contract](data-contract.md#phân-tích-cây-mè-trong-gold-p0-13)), số giờ liên tiếp, mức nghiêm trọng; thời điểm bắt đầu kịch bản Generator phải nằm trong vụ theo `sowing_date`.
+9. Nhà cung cấp LLM có tool-calling cho agent, giới hạn chi phí, cách quản lý API key.
+10. Xác thực Spark → MSK (đề xuất IAM auth, SCRAM chỉ cho IoT Core) và KMS customer-managed key cho secret `AmazonMSK_*`.
 
 ## 11. Future improvements (không phải Đồ án Chuyên ngành)
 

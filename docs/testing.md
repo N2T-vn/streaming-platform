@@ -8,7 +8,9 @@
 | Unit | Generator và DataFrame transforms | Logic deterministic |
 | Integration | Kafka + Spark local | Đọc/ghi và checkpoint |
 | End-to-end | Replay → Bronze → Silver → Gold | Đối soát toàn pipeline |
-| Evaluation | Local Parquet vs S3 Delta | Runtime, file count, latency, cost estimate |
+| Agronomic (P0-13) | `crop_stage`, cảnh báo `drought_at_flowering`/`waterlogging` so với kịch bản ground truth | Không bỏ sót, không cảnh báo giả, chạy lại không trùng (E8) |
+| Agent (P0-14) | Tool tests không cần LLM; bộ câu hỏi chuẩn | Đúng số liệu, không rò rỉ chéo tenant (E9) |
+| Evaluation | Local baseline vs IoT Core → MSK → Spark EC2 → S3 Delta | Latency, throughput, lag, recovery, file count, cost (E1–E7 trong [scope](scope.md)) |
 
 ## S1/S2/B1 correctness
 
@@ -28,7 +30,11 @@ Với một replay đã chốt seed, đối soát số message input với Bronz
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/tests/run_tests.py
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/test_agronomy.py
 ```
+
+`test_agronomy.py` (P0-13, E8) kiểm tra `crop_stage` ở các mốc biên, quy tắc đợt cảnh báo (số giờ liên tiếp, giờ thiếu dữ liệu ngắt đợt, mỗi đợt một cảnh báo), kịch bản `agronomic-alerts` khớp expected, chạy lại cho cùng `alert_id`, và kịch bản `normal` không có cảnh báo giả.
 
 Test hiện có kiểm tra malformed JSON, duplicate IDs, invalid soil measurement, tenant isolation và rainfall không bị nhân sau join. Test không xóa hay ghi đè lakehouse outputs.
 

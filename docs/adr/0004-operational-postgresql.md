@@ -1,6 +1,6 @@
 # ADR-0004: PostgreSQL cho dữ liệu vận hành và serving ban đầu
 
-- **Trạng thái:** Accepted
+- **Trạng thái:** Superseded by [ADR-0006](0006-reduce-application-layer.md)
 - **Ngày:** 2026-11-20
 - **Người đề xuất:** Cloud/DevOps
 

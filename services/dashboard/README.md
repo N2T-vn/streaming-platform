@@ -1,5 +1,7 @@
 # Dashboard thử nghiệm
 
+> **Demo cũ, không thuộc phạm vi nghiệm thu Phase 1** ([ADR-0006](../../docs/adr/0006-reduce-application-layer.md)). Đọc dữ liệu demo tĩnh, không đọc Gold. Giữ lại để tham khảo cho viewer read-only (P1).
+
 Frontend dùng HTML, CSS và JavaScript thuần. Từ thư mục gốc của repo, chạy:
 
 ```powershell

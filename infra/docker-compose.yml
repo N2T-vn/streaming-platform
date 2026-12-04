@@ -81,6 +81,8 @@ services:
       - ../services/spark-jobs:/opt/project/services/spark-jobs
       - ../data:/opt/project/data
       - ../tests/expected:/opt/project/tests/expected:ro
+      # test_agronomy.py imports the generator to build the ground-truth scenario.
+      - ../services/replayer:/opt/project/services/replayer:ro
     command: ["sleep", "infinity"]
 
 volumes:

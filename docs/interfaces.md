@@ -1,38 +1,38 @@
 # Interfaces
 
-> Các API dưới đây là contract ứng dụng Phase 1. Phần nào chưa có code phải được xem là Draft/Planned.
+> Phase 1 không có website ([ADR-0006](adr/0006-reduce-application-layer.md)). Các interface bắt buộc là **interface dữ liệu** (MQTT, Kafka, bảng lakehouse) và **interface khai thác** (query CLI, agent tools). API web cũ được giữ làm tham khảo ở cuối tài liệu.
 
-## Quy ước chung
+## 1. Interface dữ liệu
 
-- Prefix `/api/v1`.
-- JSON UTF-8; timestamp ISO-8601.
-- Endpoint yêu cầu `Authorization: Bearer <token>`, trừ health/auth.
-- Backend lấy tenant từ token/session; client không được chọn tenant tùy ý.
-- Tài nguyên ngoài quyền trả `404`.
-- Pagination dùng `limit` (mặc định 100, tối đa 500) và `cursor`.
+| Interface | Định nghĩa | Tài liệu |
+|---|---|---|
+| MQTT (cloud) | `sesame/{farm_id}/{stream}`, QoS 1, X.509 | [data-contract.md](data-contract.md#mqtt-aws-iot-core) |
+| Kafka topics | `soil-readings`, `weather-readings`, `farm-activities` | [data-contract.md](data-contract.md#kafka-topics), [schemas/](../schemas/) |
+| Lakehouse | Delta tables Bronze, Silver (theo topic), Quarantine, Gold `block_hourly_metrics`, Gold `block_alerts` | [data-contract.md](data-contract.md#bronze-silver-và-gold) |
 
-## Minimal backend API
+## 2. Query CLI
 
-| Method | Path | Mục đích | Trạng thái |
+[`services/spark-jobs/query_gold.py`](../services/spark-jobs/query_gold.py) đọc Gold cho **một tenant được chỉ định rõ** (`--tenant` bắt buộc). Dùng cho kiểm chứng kết quả và bằng chứng cách ly tenant trong thí nghiệm. Không có chế độ đọc mọi tenant.
+
+## 3. Agent tools (P0-14)
+
+Thiết kế và lý do lựa chọn: [research/04-ai-agent.md](research/04-ai-agent.md).
+
+| Tool | Tham số | Trả về | Nguồn |
 |---|---|---|---|
-| `POST` | `/auth/login` | Đăng nhập và cấp token | Draft |
-| `GET` | `/me` | User, tenant và farm được phép | Draft |
-| `GET` | `/farms` | Danh sách farm của tenant | Draft |
-| `GET` | `/farms/{farm_id}/blocks` | Blocks kèm latest state | Draft |
-| `GET` | `/blocks/{block_id}/latest` | Latest reading/state | Draft |
-| `GET` | `/blocks/{block_id}/metrics` | Hourly/daily history từ Gold | Draft |
-| `GET` | `/blocks/{block_id}/activities` | Farm activity history | Draft |
-| `GET` | `/alerts` | Alert list theo farm/block/severity | Draft |
-| `POST` | `/chat` | Optional tenant-scoped AI query | Planned |
+| `list_blocks` | — | Các block của tenant: farm, giống, ngày gieo | `data/reference/` |
+| `get_block_status` | `block_id` | Giờ mới nhất trong Gold, `crop_stage`, `days_after_sowing`, cảnh báo đang mở, `as_of` | Gold |
+| `get_hourly_history` | `block_id`, `from`, `to`, `metric` | Chuỗi giá trị theo giờ | Gold |
+| `get_alerts` | `block_id?`, `from?`, `to?` | Danh sách cảnh báo | Gold `block_alerts` |
+| `lookup_protocol` | `stage` hoặc `activity_type` | Khuyến nghị theo quy trình | `protocol.json`, `varieties.json` |
 
-Machine-readable API contract được giữ tại [api/openapi.yaml](api/openapi.yaml). WebSocket contract được giữ tại [api/websocket.md](api/websocket.md).
+Quy tắc chung:
 
-## Latest/history separation
+- `tenant_id` được cố định khi khởi tạo lớp tool; **không phải tham số của tool**.
+- `block_id` ngoài tenant → `{"error": "forbidden"}`; không có dữ liệu → `{"error": "no_data"}`.
+- Không có tool chạy SQL tự do; tool chỉ đọc; agent không có credential S3.
+- Mọi kết quả số liệu kèm `as_of`.
 
-Latest state và alert state có thể được serving từ PostgreSQL local. Historical hourly data đọc từ Gold lakehouse qua query layer/backend. Dashboard không truy cập trực tiếp Kafka, S3 hoặc PostgreSQL.
+## 4. Tham khảo: API web (không thuộc Phase 1)
 
-## AI query boundary
-
-AI chỉ nhận context đã xác thực và gọi predefined, parameterized tools như `list_farms`, `list_plots`, `get_plot_status`, `get_plot_metrics`, `get_weather_summary`, `list_alerts`, `explain_plot_status`, `get_activity_compliance`, `get_protocol` và `get_help`.
-
-Không có `run_sql` tự do; AI không có credential S3/PostgreSQL và không được tự chọn `tenant_id`. Câu trả lời phải có `as_of`, dùng số liệu từ tool calls, trả `no_data` khi thiếu dữ liệu và `forbidden` cho dữ liệu ngoài quyền. LLM integration là optional/Planned cho Phase 1.
+[api/openapi.yaml](api/openapi.yaml) và [api/websocket.md](api/websocket.md) mô tả backend REST/WebSocket của thiết kế trước (dashboard, đăng nhập, PostgreSQL). Các file này được giữ để tham khảo và vẫn được kiểm tra cú pháp trong CI, nhưng **không thuộc phạm vi nghiệm thu**. Nếu P1 cần viewer read-only, chỉ triển khai tập con đọc Gold.

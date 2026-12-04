@@ -1,0 +1,32 @@
+{
+  "_note": "Expected B1 output for: generator.py --scenario agronomic-alerts --seed 42 --ticks 16 --start-at 2026-01-10T08:00:00+07:00. Thresholds are simulation assumptions (services/spark-jobs/agronomy.py).",
+  "seed": 42,
+  "scenario": "agronomic-alerts",
+  "event_start": "2026-01-10T08:00:00+07:00",
+  "ticks": 16,
+  "expected_gold": {
+    "hourly_blocks": 16,
+    "crop_stage_by_block": {
+      "DT-TMU-01-B01": {"variety_code": "DH-1", "days_after_sowing": 37, "crop_stage": "flowering"},
+      "DT-TMU-01-B02": {"variety_code": "HLVD-78", "days_after_sowing": 31, "crop_stage": "vegetative"},
+      "DT-CLA-02-B01": {"variety_code": "DH-1", "days_after_sowing": 32, "crop_stage": "flowering"},
+      "DT-CLA-02-B02": {"variety_code": "HLVD-78", "days_after_sowing": 21, "crop_stage": "vegetative"}
+    }
+  },
+  "expected_alerts": [
+    {
+      "tenant_id": "TEN-001",
+      "block_id": "DT-TMU-01-B01",
+      "alert_type": "drought_at_flowering",
+      "severity": "warning",
+      "window_start": "2026-01-10T10:00:00+07:00"
+    },
+    {
+      "tenant_id": "TEN-002",
+      "block_id": "DT-CLA-02-B02",
+      "alert_type": "waterlogging",
+      "severity": "warning",
+      "window_start": "2026-01-10T11:00:00+07:00"
+    }
+  ]
+}

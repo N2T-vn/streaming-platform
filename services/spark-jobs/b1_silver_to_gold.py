@@ -1,4 +1,8 @@
-"""B1: deterministic batch aggregation from Silver to hourly Gold."""
+"""B1: deterministic batch aggregation from Silver to hourly Gold.
+
+Writes two Gold datasets: ``block_hourly_metrics`` (with crop context) and
+``block_alerts`` (sesame agronomic alerts, scope P0-13).
+"""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ import argparse
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import avg, col, count, countDistinct, lit, max as spark_max, min as spark_min, sum as spark_sum, window, when
 
+from agronomy import add_crop_context, build_alerts, finalize_gold
 from common import default_paths, topic_path_name
 
 
@@ -60,7 +65,12 @@ def main() -> None:
     soil = spark.read.option("recursiveFileLookup", "true").parquet(str(soil_path))
     weather = spark.read.option("recursiveFileLookup", "true").parquet(str(weather_path))
     gold = build_gold(soil, weather)
-    gold.write.mode("overwrite").parquet(str(paths["gold"]))
+    enriched = add_crop_context(gold).cache()
+    finalize_gold(enriched, gold.columns).write.mode("overwrite").parquet(str(paths["gold"]))
+    alerts = build_alerts(enriched)
+    # Overwrite keeps reruns deterministic; an empty result still replaces old alerts.
+    alerts.write.mode("overwrite").parquet(str(paths["gold_alerts"]))
+    print(f"B1 wrote Gold metrics and {alerts.count()} agronomic alerts")
     spark.stop()
 
 

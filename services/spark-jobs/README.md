@@ -24,7 +24,11 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root data/lakehouse-local
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/tests/test_scope_regressions.py
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/test_agronomy.py
 ```
+
+`test_agronomy.py` chạy hoàn toàn trong bộ nhớ (không cần Kafka): sinh kịch bản `agronomic-alerts`, đi qua S2 → B1 → phân tích cây mè và so với [tests/expected/scenario-agronomic-alerts-seed-42.json](../../tests/expected/scenario-agronomic-alerts-seed-42.json); đồng thời kiểm tra kịch bản `normal` cùng seed không sinh cảnh báo nào.
 +
 ## Cách đọc README theo data flow
 
@@ -81,8 +85,13 @@ Silver là lớp dữ liệu đã typed và được đánh giá chất lượng
 - Weather được aggregate trước rồi mới left join vào soil.
 - Tính average/min/max, số mẫu valid/invalid và completeness.
 - Ghi overwrite để cùng một Silver input tạo cùng một Gold output.
+- Gắn ngữ cảnh cây mè ([agronomy.py](agronomy.py)): `variety_code`, `days_after_sowing`, `crop_stage` từ `blocks.json` và `varieties.json`.
+- Tính hai cảnh báo nông học `drought_at_flowering` và `waterlogging`; mỗi đợt chỉ sinh một cảnh báo tại giờ bắt đầu thỏa điều kiện.
 
-**Output:** data/lakehouse-local/gold/block_hourly_metrics/
+**Output:**
+
+- data/lakehouse-local/gold/block_hourly_metrics/
+- data/lakehouse-local/gold/block_alerts/ — `alert_id` xác định (`block_id:alert_type:window_start`), chạy lại B1 không tạo cảnh báo trùng.
 
 Gold là dữ liệu đã tổng hợp để dashboard/API, không còn là từng message cảm biến. Weather thiếu được biểu diễn bằng null; rain bằng 0 chỉ có nghĩa là đã có weather record và không mưa.
 
@@ -129,7 +138,12 @@ Job: b1_silver_to_gold.py
 4. Aggregate weather theo farm và một giờ.
 5. Left join weather aggregate vào soil aggregate bằng tenant_id, farm_id và hour.
 6. Tính completeness; bốn mẫu/giờ tương ứng 100% trong Generator hiện tại.
-7. Ghi overwrite Gold Parquet.
+7. Gắn `variety_code`, `days_after_sowing`, `crop_stage` theo block.
+8. Ghi overwrite Gold Parquet `block_hourly_metrics`.
+9. Tính và ghi overwrite `block_alerts`:
+   - `drought_at_flowering`: `crop_stage` ∈ {flowering, capsule} và độ ẩm trung bình giờ < `WP + 0.5 × (FC − WP)` trong ≥ 2 giờ liên tiếp; `critical` nếu dưới WP.
+   - `waterlogging`: độ ẩm trung bình giờ ≥ `FC + 10` điểm phần trăm trong ≥ 3 giờ liên tiếp; `critical` nếu `drainage = poor`.
+   - Ngưỡng là giả định mô phỏng, cấu hình ở đầu [agronomy.py](agronomy.py).
 
 Aggregate weather trước khi join là bắt buộc để một lượng mưa không bị nhân lên theo số block trong farm.
 

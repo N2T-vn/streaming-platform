@@ -1,27 +1,29 @@
 # Multi-Tenant Smart Sesame Farm Monitoring Platform
 
-Nền tảng mô phỏng giám sát nhiều trang trại mè, tập trung vào thiết kế và đánh giá **cloud-based data lakehouse** cho dữ liệu streaming multi-tenant. Website là lớp demonstration; đóng góp kỹ thuật chính là pipeline, correctness, storage scalability, recovery và cost evaluation.
+Đồ án chuyên ngành: **Nghiên cứu và phát triển giải pháp truyền dẫn, lưu trữ và phân tích dữ liệu cho vùng trồng nông nghiệp trên nền tảng điện toán đám mây**, áp dụng cho vùng trồng mè với dữ liệu IoT mô phỏng từ nhiều trang trại. Trọng tâm là **cloud data streaming**; website không thuộc phạm vi nghiệm thu.
 
-## Mục tiêu Phase 1
+## Kiến trúc mục tiêu
 
-- Amazon S3 là cloud object storage duy nhất của workload; IAM/bucket policies cấp quyền tối thiểu.
-- Generator/Replayer, Kafka, Spark, PostgreSQL, Backend, Dashboard và AI service (nếu dùng) chạy local bằng Docker Compose.
-- Pipeline bắt buộc: `S1 Streaming → Bronze → S2 Streaming → Silver → B1 Batch → Gold`.
-- Có tối thiểu hai demo tenants/farms, kiểm tra cross-tenant isolation và đánh giá local storage so với S3 + Delta Lake.
+```text
+Generator (gateway theo farm) ─MQTT─► AWS IoT Core ─► Amazon MSK ─► Spark trên EC2
+    S1 Streaming → Bronze → S2 Streaming → Silver → B1 Batch → Gold   (Delta Lake trên Amazon S3)
+    Gold → query CLI / AI agent (tenant-scoped)
+```
 
-Phạm vi đầy đủ và acceptance criteria nằm trong [docs/scope.md](docs/scope.md).
+Chế độ local (Kafka Docker + Spark Docker) dùng cho phát triển, CI và baseline thí nghiệm. Chi tiết: [docs/architecture.md](docs/architecture.md); phạm vi và tiêu chí nghiệm thu: [docs/scope.md](docs/scope.md).
 
 ## Thành phần hiện có
 
 | Thành phần | Trạng thái |
 |---|---|
-| Kafka KRaft, topic init, Kafka UI | Implemented local |
-| Generator/Replayer | Implemented local |
-| Spark S1/S2/B1 và local Parquet lakehouse | Implemented local; cần tiếp tục validation end-to-end |
-| Backend + demo dashboard | Implemented local demo |
+| Kafka KRaft, topic init, Kafka UI (local) | Implemented |
+| Generator/Replayer (ghi Kafka) | Implemented; chế độ MQTT chưa có |
+| Spark S1/S2/B1, query Gold theo tenant | Implemented local (Parquet); chưa chuyển Delta trên S3 |
 | JSON Schemas và reference data | Implemented |
-| S3 + Delta Lake + Terraform | Phase 1 target; chưa claim cloud integration hoàn tất |
-| PostgreSQL production serving, authentication, AI service | Planned/Draft tùy thành phần |
+| Phân tích cây mè: `crop_stage`, cảnh báo, kịch bản ground truth (P0-13) | Implemented local (Parquet); có regression test |
+| AI agent tối thiểu (P0-14) | Planned — [docs/research/04-ai-agent.md](docs/research/04-ai-agent.md) |
+| AWS: S3 + Delta, IoT Core, MSK, EC2 | Planned — pilot thủ công trên Console, sau đó Terraform |
+| `services/backend`, `services/dashboard` | Demo cũ, chỉ để tham khảo ([ADR-0006](docs/adr/0006-reduce-application-layer.md)) |
 
 ## Bắt đầu nhanh
 
@@ -43,13 +45,15 @@ Hướng dẫn đầy đủ, gồm S1/S2/B1, Kafka consumer, smoke test cho coll
 
 ## Tài liệu chính
 
-- [scope.md](docs/scope.md): problem, cloud-first Phase 1, P0/P1 và DoD.
-- [architecture.md](docs/architecture.md): component/data architecture, tenancy và storage.
-- [data-contract.md](docs/data-contract.md): Kafka topics, schemas, time semantics và Bronze/Silver/Gold.
-- [interfaces.md](docs/interfaces.md): backend, WebSocket và optional AI contracts.
+- [scope.md](docs/scope.md): phạm vi Phase 1, P0/P1, thí nghiệm E1–E9 và DoD.
+- [research/](docs/research/README.md): phần nghiên cứu theo đề cương — loại dữ liệu vùng trồng (YC1), so sánh kiến trúc dữ liệu lớn (YC2), AI agent (YC4).
+- [architecture.md](docs/architecture.md): kiến trúc cloud streaming, cách ly tenant, storage và recovery.
+- [data-contract.md](docs/data-contract.md): MQTT, Kafka topics, schemas, time semantics, Bronze/Silver/Gold và phân tích cây mè.
+- [interfaces.md](docs/interfaces.md): interface dữ liệu, query CLI và agent tools.
 - [development-guide.md](docs/development-guide.md): setup, commands, CI/workflow và troubleshooting.
 - [testing.md](docs/testing.md): correctness, reconciliation, recovery và cloud evaluation.
-- [future-improvements.md](docs/future-improvements.md): conceptual Phase 2 roadmap.
+- [adr/](docs/adr/README.md): các quyết định kiến trúc.
+- [future-improvements.md](docs/future-improvements.md): hướng Phase 2.
 
 Machine-readable contracts vẫn được giữ tại [schemas/](schemas/) và [docs/api/openapi.yaml](docs/api/openapi.yaml). Reference materials được giữ nguyên trong [docs/refer/](docs/refer/). ADR history được giữ trong [docs/adr/](docs/adr/).
 
