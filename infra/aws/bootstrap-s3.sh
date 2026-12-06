@@ -2,10 +2,10 @@
 # Khởi tạo bucket lakehouse (chạy MỘT lần, bằng tài khoản có quyền quản trị).
 # Idempotent: chạy lại không lỗi và không thay đổi dữ liệu.
 #
-# Dùng: AWS_REGION=ap-southeast-1 ./infra/aws/bootstrap-s3.sh sesame-lakehouse-<suffix>
+# Dùng: AWS_REGION=ap-southeast-1 ./infra/aws/bootstrap-s3.sh agristream-lakehouse-<suffix>
 set -euo pipefail
 
-BUCKET="${1:?Cần tên bucket, ví dụ sesame-lakehouse-abc123}"
+BUCKET="${1:?Cần tên bucket, ví dụ agristream-lakehouse-abc123}"
 REGION="${AWS_REGION:-ap-southeast-1}"
 
 echo "[bootstrap] Bucket: ${BUCKET} (region ${REGION})"

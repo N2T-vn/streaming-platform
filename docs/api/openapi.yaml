@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Sesame Streaming Platform – Backend API (DRAFT)
+  title: AgriStream Platform – Backend API (DRAFT)
   version: 0.1.0-draft
   description: |
     **DRAFT – chưa triển khai, chưa đồng bộ hoàn toàn với docs/api-contracts.md.**

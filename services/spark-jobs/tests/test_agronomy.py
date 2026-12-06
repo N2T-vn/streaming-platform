@@ -153,7 +153,7 @@ def check_scenario(spark) -> None:
 
 
 def main() -> None:
-    spark = SparkSession.builder.master("local[2]").appName("sesame-agronomy-regression").getOrCreate()
+    spark = SparkSession.builder.master("local[2]").appName("agristream-agronomy-regression").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     spark.conf.set("spark.sql.shuffle.partitions", "4")
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/sesame/schemas/block-metrics.v1.json",
+  "$id": "https://example.local/agristream/schemas/block-metrics.v1.json",
   "title": "block-metrics v1",
   "type": "object",
   "additionalProperties": false,

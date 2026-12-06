@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/sesame/schemas/weather-reading.v1.json",
+  "$id": "https://example.local/agristream/schemas/weather-reading.v1.json",
   "title": "weather-readings v1",
   "type": "object",
   "additionalProperties": false,

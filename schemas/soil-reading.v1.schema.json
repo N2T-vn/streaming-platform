@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/sesame/schemas/soil-reading.v1.json",
+  "$id": "https://example.local/agristream/schemas/soil-reading.v1.json",
   "title": "soil-readings v1",
   "type": "object",
   "additionalProperties": false,

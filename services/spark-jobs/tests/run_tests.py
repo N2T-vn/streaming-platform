@@ -25,7 +25,7 @@ def assert_close(actual: float, expected: float) -> None:
 
 
 def main() -> None:
-    spark = SparkSession.builder.master("local[2]").appName("sesame-spark-regression").getOrCreate()
+    spark = SparkSession.builder.master("local[2]").appName("agristream-spark-regression").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
     timestamp = datetime(2026, 1, 1, 1, 10, tzinfo=timezone.utc)
     rows = [

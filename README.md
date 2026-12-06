@@ -1,4 +1,4 @@
-# Multi-Tenant Smart Sesame Farm Monitoring Platform
+# AgriStream — Multi-Tenant Smart Farm Monitoring Platform
 
 Đồ án chuyên ngành: **Nghiên cứu và phát triển giải pháp truyền dẫn, lưu trữ và phân tích dữ liệu cho vùng trồng nông nghiệp trên nền tảng điện toán đám mây**, áp dụng cho vùng trồng mè với dữ liệu IoT mô phỏng từ nhiều trang trại. Trọng tâm là **cloud data streaming**; website không thuộc phạm vi nghiệm thu.
 

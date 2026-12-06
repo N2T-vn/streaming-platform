@@ -15,7 +15,7 @@ def main():
     args = parser.parse_args()
     expected = json.loads(Path("tests/expected/generated-seed-42.json").read_text(encoding="utf-8"))
     paths = default_paths(args.storage_root)
-    spark = SparkSession.builder.appName("sesame-baseline-check").getOrCreate()
+    spark = SparkSession.builder.appName("agristream-baseline-check").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     try:
         bronze = spark.read.parquet(str(paths["bronze"]))

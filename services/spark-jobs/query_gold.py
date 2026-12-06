@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
-    spark = SparkSession.builder.appName("sesame-query-gold").getOrCreate()
+    spark = SparkSession.builder.appName("agristream-query-gold").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
     try:
         rows = (spark.read.parquet(str(default_paths(args.storage_root)["gold"]))

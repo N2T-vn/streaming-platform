@@ -24,7 +24,7 @@ def main() -> None:
     args = build_parser().parse_args()
     paths = default_paths(args.storage_root)
     checkpoint = args.checkpoint or str(paths["checkpoints"] / "s1")
-    spark = SparkSession.builder.appName("sesame-s1-kafka-to-bronze").getOrCreate()
+    spark = SparkSession.builder.appName("agristream-s1-kafka-to-bronze").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
 
     source = (

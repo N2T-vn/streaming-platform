@@ -24,11 +24,11 @@ Kafka dùng JSON UTF-8. Local: retention mặc định 7 ngày, một broker, re
 
 | Thành phần | Quy ước |
 |---|---|
-| MQTT topic | `sesame/{farm_id}/{stream}`, với `stream` ∈ `soil-readings`, `weather-readings`, `farm-activities` |
+| MQTT topic | `agristream/{farm_id}/{stream}`, với `stream` ∈ `soil-readings`, `weather-readings`, `farm-activities` |
 | Client ID | Tên IoT thing của gateway |
 | QoS | 1 (at-least-once) — bản trùng là hành vi dự kiến |
 | Payload | Đúng schema của topic tương ứng, không đổi so với chế độ local |
-| IoT Policy | Gateway chỉ được publish vào `sesame/{farm_id của thing}/*` |
+| IoT Policy | Gateway chỉ được publish vào `agristream/{farm_id của thing}/*` |
 
 IoT Rule (một rule cho mỗi stream) chuyển payload vào Kafka topic cùng tên và **bổ sung hai trường tùy chọn**:
 

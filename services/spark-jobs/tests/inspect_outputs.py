@@ -19,7 +19,7 @@ def main() -> None:
     parser.add_argument("--storage-root", default="data/lakehouse-local")
     args = parser.parse_args()
     paths = default_paths(args.storage_root)
-    spark = SparkSession.builder.master("local[2]").appName("sesame-inspect-local-output").getOrCreate()
+    spark = SparkSession.builder.master("local[2]").appName("agristream-inspect-local-output").getOrCreate()
     try:
         print(f"bronze={count_if_exists(spark, paths['bronze'])}")
         for topic in ("soil-readings", "weather-readings", "farm-activities"):

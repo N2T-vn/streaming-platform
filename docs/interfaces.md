@@ -6,7 +6,7 @@
 
 | Interface | Định nghĩa | Tài liệu |
 |---|---|---|
-| MQTT (cloud) | `sesame/{farm_id}/{stream}`, QoS 1, X.509 | [data-contract.md](data-contract.md#mqtt-aws-iot-core) |
+| MQTT (cloud) | `agristream/{farm_id}/{stream}`, QoS 1, X.509 | [data-contract.md](data-contract.md#mqtt-aws-iot-core) |
 | Kafka topics | `soil-readings`, `weather-readings`, `farm-activities` | [data-contract.md](data-contract.md#kafka-topics), [schemas/](../schemas/) |
 | Lakehouse | Delta tables Bronze, Silver (theo topic), Quarantine, Gold `block_hourly_metrics`, Gold `block_alerts` | [data-contract.md](data-contract.md#bronze-silver-và-gold) |
 

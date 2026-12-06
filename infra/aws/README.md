@@ -21,7 +21,7 @@ infra/aws/terraform/
 
 | Tài nguyên AWS | Bắt buộc Phase 1 | Ghi chú |
 | --- | --- | --- |
-| S3 bucket lakehouse | Có | `sesame-lakehouse-<suffix>`, `ap-southeast-1` |
+| S3 bucket lakehouse | Có | `agristream-lakehouse-<suffix>`, `ap-southeast-1` |
 | S3 bucket cho Terraform state | Có | Tách riêng khỏi bucket lakehouse; bật versioning; `use_lockfile = true` |
 | IAM cho dev | Có | Quyền theo prefix `dev*` |
 | IAM OIDC role cho CI | Có | Quyền theo prefix `ci/` |
@@ -37,14 +37,14 @@ Các mục dưới đây mô tả cách làm **tạm thời** bằng script và 
 ## 1. Bucket (làm một lần)
 
 ```bash
-AWS_REGION=ap-southeast-1 ./infra/aws/bootstrap-s3.sh sesame-lakehouse-<suffix>
+AWS_REGION=ap-southeast-1 ./infra/aws/bootstrap-s3.sh agristream-lakehouse-<suffix>
 ```
 
-Script tạo bucket, chặn truy cập công khai, bật mã hóa SSE-S3 và lifecycle xóa dữ liệu `ci/` sau 1 ngày. Sau đó thay `sesame-lakehouse-CHANGE-ME` trong các file `iam-policy-*.json` và `.env.example` bằng tên bucket thật.
+Script tạo bucket, chặn truy cập công khai, bật mã hóa SSE-S3 và lifecycle xóa dữ liệu `ci/` sau 1 ngày. Sau đó thay `agristream-lakehouse-CHANGE-ME` trong các file `iam-policy-*.json` và `.env.example` bằng tên bucket thật.
 
 ## 2. Quyền cho từng thành viên
 
-1. Tạo IAM policy `sesame-lakehouse-dev` từ `iam-policy-dev.json` (chỉ đọc/ghi các prefix `dev/` và `dev-*`).
+1. Tạo IAM policy `agristream-lakehouse-dev` từ `iam-policy-dev.json` (chỉ đọc/ghi các prefix `dev/` và `dev-*`).
 2. Mỗi thành viên một IAM user gắn policy này; tạo access key và gửi riêng cho từng người.
 3. Mỗi người điền `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` vào file `.env` của mình, rồi chạy `make check-s3`.
 

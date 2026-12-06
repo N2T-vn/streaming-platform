@@ -72,7 +72,7 @@ flowchart LR
 
 Tenant được bảo vệ ở ba tầng, không dựa vào Kafka partition hay S3 prefix:
 
-1. **Tiếp nhận:** mỗi farm là một IoT thing có chứng chỉ riêng; IoT Policy chỉ cho publish vào `sesame/{farm_id}/*` của chính farm đó. Rule gắn `ingest_client_id` để truy vết nguồn.
+1. **Tiếp nhận:** mỗi farm là một IoT thing có chứng chỉ riêng; IoT Policy chỉ cho publish vào `agristream/{farm_id}/*` của chính farm đó. Rule gắn `ingest_client_id` để truy vết nguồn.
 2. **Xử lý:** payload không chứa `tenant_id`; S2 suy ra tenant từ registry và đưa bản ghi không khớp registry vào Quarantine.
 3. **Khai thác:** lớp query/agent nhận tenant khi khởi tạo, kiểm tra `block_id` thuộc tenant trước khi đọc, trả `forbidden` nếu không.
 

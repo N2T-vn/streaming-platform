@@ -55,7 +55,7 @@ def build_gold(soil, weather):
 def main() -> None:
     args = build_parser().parse_args()
     paths = default_paths(args.storage_root)
-    spark = SparkSession.builder.appName("sesame-b1-silver-to-hourly-gold").getOrCreate()
+    spark = SparkSession.builder.appName("agristream-b1-silver-to-hourly-gold").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
     soil_path = paths["silver"] / topic_path_name("soil-readings")
     weather_path = paths["silver"] / topic_path_name("weather-readings")

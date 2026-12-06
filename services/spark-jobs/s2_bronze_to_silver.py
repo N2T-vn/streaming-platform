@@ -233,7 +233,7 @@ def main() -> None:
     args = build_parser().parse_args()
     paths = default_paths(args.storage_root)
     checkpoint = args.checkpoint or str(paths["checkpoints"] / "s2")
-    spark = SparkSession.builder.appName("sesame-s2-bronze-to-silver").getOrCreate()
+    spark = SparkSession.builder.appName("agristream-s2-bronze-to-silver").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
     if args.shuffle_partitions <= 0:
         raise ValueError("--shuffle-partitions must be greater than 0")

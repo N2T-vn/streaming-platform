@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/sesame/schemas/farm-activity.v1.json",
+  "$id": "https://example.local/agristream/schemas/farm-activity.v1.json",
   "title": "farm-activities v1",
   "type": "object",
   "additionalProperties": false,
