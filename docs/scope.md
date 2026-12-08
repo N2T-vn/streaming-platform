@@ -10,7 +10,7 @@
 >
 > **Cách triển khai cloud:** dựng thử **thủ công trên AWS Console** trước để kiểm chứng cấu hình (ghi lại từng thiết lập), sau đó mới mã hóa bằng Terraform.
 >
-> **Đối chiếu đề cương:** sáu yêu cầu của đề tài được ánh xạ tới tài liệu và hạng mục trong [research/README.md](research/README.md). Trọng tâm kỹ thuật vẫn là truyền dẫn, lưu trữ, phân tích trên cloud; YC1 (loại dữ liệu), YC4 (AI agent), YC6 (phân tích cây mè) được đáp ứng ở mức nghiên cứu + nguyên mẫu tối thiểu, không được kéo lùi tiến độ phần cloud.
+> **Đối chiếu đề cương:** sáu yêu cầu của đề tài được ánh xạ tới tài liệu và hạng mục trong [research/README.md](research/README.md). Trọng tâm kỹ thuật vẫn là truyền dẫn, lưu trữ, phân tích trên cloud; YC1 (loại dữ liệu) và YC6 (phân tích cây mè) được đáp ứng ở mức nghiên cứu + nguyên mẫu tối thiểu; YC4 (AI agent) **chỉ ở mức nghiên cứu**, không triển khai nguyên mẫu trong đồ án chuyên ngành ([ADR-0007](adr/0007-ai-agent-research-only.md)). Các phần này không được kéo lùi tiến độ phần cloud.
 
 ## 1. Bài toán và câu hỏi nghiên cứu
 
@@ -69,7 +69,7 @@ Synthetic Generator / Replayer
 | P0-11 | Cost evaluation | Dự toán trước khi triển khai, ghi nhận thời gian sử dụng và chi phí IoT Core, **MSK Provisioned (broker-hours + storage)**, EC2/EBS, S3, VPC networking, KMS key, secrets; báo cáo cost per workload và hạn chế |
 | P0-12 | Evidence & reproducibility | Unit/integration tests, scripts, sample outputs, đồ thị kết quả, tài liệu hạn chế; chứng minh có thể chạy lại thí nghiệm mà không cần UI |
 | P0-13 | Phân tích cây mè (YC6) | B1 bổ sung `days_after_sowing`, `crop_stage` theo giống và ngày gieo; bảng Gold `block_alerts` với hai cảnh báo `drought_at_flowering` và `waterlogging` theo ngưỡng mô phỏng có nguồn tham chiếu; Generator có kịch bản ground truth; chạy lại không tạo cảnh báo trùng — xem [data-contract](data-contract.md#phân-tích-cây-mè-trong-gold-p0-13) |
-| P0-14 | AI agent tối thiểu (YC4) | Tool-calling agent dạng CLI đọc Gold + dữ liệu tham chiếu qua tool có tham số, tenant cố định khi khởi tạo; tool tests không cần LLM; bộ 20–30 câu hỏi chuẩn có kết quả đo; không rò rỉ dữ liệu chéo tenant — xem [research/04-ai-agent.md](research/04-ai-agent.md) |
+| P0-14 | Nghiên cứu tích hợp AI agent (YC4) | Tài liệu nghiên cứu: so sánh các phương án tích hợp, chọn tool-calling agent chỉ đọc, thiết kế lớp tool và quy tắc cách ly tenant, phương pháp đánh giá (bộ câu hỏi, chỉ số E9), rủi ro và giới hạn. **Không triển khai nguyên mẫu** trong đồ án chuyên ngành — xem [research/04-ai-agent.md](research/04-ai-agent.md), [ADR-0007](adr/0007-ai-agent-research-only.md) |
 | P0-15 | Tài liệu nghiên cứu (YC1, YC2) | Phân loại dữ liệu vùng trồng và so sánh kiến trúc dữ liệu lớn, chốt kiến trúc lakehouse — [research/](research/README.md) |
 
 **P0 là yêu cầu cốt lõi**, nhưng MSK là yếu tố chi phí/khả thi có thể cần cân nhắc theo giai đoạn. Nếu không đủ ngân sách, phải báo cáo ràng buộc và xin phê duyệt chính thức trước khi thay đổi scope; không được tự tuyên bố đã hoàn thành MSK bằng Kafka Docker.
@@ -79,7 +79,7 @@ Synthetic Generator / Replayer
 **Không bắt buộc** xây dựng website hoàn chỉnh, tự đăng ký, quản lý nông trại qua UI, realtime WebSocket, chatbot web, màn hình quản trị, hay alert workflow (gửi thông báo). Kết quả phân tích và khả năng cách ly tenant có thể chứng minh qua:
 
 - **CLI hoặc notebook** đọc Gold bằng Spark/DuckDB hoặc query tool có kiểm soát;
-- **AI agent dạng CLI** (P0-14) gọi các tool đọc Gold theo tenant;
+- **Dashboard vận hành chỉ đọc** cho nhóm nghiên cứu ([services/stream-dashboard](../services/stream-dashboard/README.md)), xem từng trang trại mẫu bằng bộ chọn (không phải cơ chế phân quyền tenant), không mở ra Internet;
 - Báo cáo/tệp JSON minh họa kết quả từ các tenant riêng biệt;
 - Tối đa **một trang web đơn giản chỉ đọc** (P1) nếu cần demo trực quan.
 
@@ -91,7 +91,7 @@ Synthetic Generator / Replayer
 - Phân tích activity compliance theo `protocol.json`, daily Gold, các cảnh báo khác (`sensor_stuck`, `node_offline`, `low_battery`).
 - Compaction/Delta maintenance nâng cao và khảo sát file layout.
 - So sánh MSK broker configurations, scaling brokers/partitions, managed Spark (chỉ nếu ngân sách và thời gian đủ).
-- Mở rộng agent: đọc Gold trên S3, tool tuân thủ quy trình, tích hợp vào viewer; agent không phải đối tượng đánh giá cloud streaming.
+- Nguyên mẫu AI agent theo thiết kế trong [research/04-ai-agent.md](research/04-ai-agent.md): chuyển sang giai đoạn luận văn tốt nghiệp; agent không phải đối tượng đánh giá cloud streaming.
 
 ## 6. Phương pháp đánh giá
 
@@ -103,9 +103,9 @@ Synthetic Generator / Replayer
 | E4 | Restart/recovery | Thời gian phục hồi, missing logical records, duplicate outputs, checkpoint behavior | Không phải thử nghiệm S3/MSK SLA hoặc HA toàn hệ thống |
 | E5 | S3/Delta behavior | Write/read duration, file sizes/count, data expansion, batch recomputation | Tránh đồng nhất hóa S3 với filesystem POSIX |
 | E6 | Cloud cost | Chi phí theo cấu phần, giờ cluster/broker chạy, chi phí trên 1M records | Không coi kết quả demo ngắn là production TCO |
-| E7 | Security / tenant provenance | Unauthorized MQTT publish blocked, device-to-tenant mapping, cross-tenant tests qua query CLI và agent tools | Không suy từ Kafka partition ra tenant isolation |
+| E7 | Security / tenant provenance | Unauthorized MQTT publish blocked, device-to-tenant mapping, cross-tenant tests qua query CLI | Không suy từ Kafka partition ra tenant isolation |
 | E8 | Phân tích cây mè | Cảnh báo phát hiện so với ground truth của kịch bản (đúng/sai/bỏ sót), `crop_stage` đúng theo ngày gieo | Ngưỡng là giả định mô phỏng, không phải kết quả nông học thực địa |
-| E9 | AI agent | Tỉ lệ chọn đúng tool, tỉ lệ đúng số liệu, tỉ lệ rò rỉ chéo tenant (phải bằng 0) trên bộ câu hỏi chuẩn | Không phải đánh giá cloud streaming; kết quả phụ thuộc LLM được chọn |
+| E9 | AI agent (chỉ thiết kế) | Phương pháp đánh giá được đặc tả trong research/04: tỉ lệ chọn đúng tool, tỉ lệ đúng số liệu, tỉ lệ rò rỉ chéo tenant (phải bằng 0). **Không chạy** trong đồ án chuyên ngành vì chưa có nguyên mẫu | Không phải đánh giá cloud streaming; kết quả sẽ phụ thuộc LLM được chọn |
 
 Dùng `publish_at` theo đồng hồ thực cho latency, `event_time` cho xử lý nông học, tách rõ dữ liệu mô phỏng tăng tốc với thời gian thật. Ghi lại seed, input workload, version, instance type, broker config, number of partitions, Kafka retention, Spark triggers, location/network của generator, sample count và AWS region. Thực nghiệm baseline phải minh bạch sự khác nhau giữa phần cứng và đường mạng.
 
@@ -117,8 +117,8 @@ Dùng `publish_at` theo đồng hồ thực cho latency, `event_time` cho xử l
    - **M2a — Phân tích cây mè (song song):** `crop_stage`, hai cảnh báo trong B1, kịch bản ground truth cho Generator.
 4. **M3 — Cloud ingest & broker:** MQTT simulator → IoT Core → MSK Provisioned; security/config/secret và Kafka ingestion checks.
 5. **M4 — Cloud compute integration:** Spark trên EC2 kết nối MSK và S3, toàn tuyến end-to-end.
-   - **M4a — AI agent (song song, không nằm trên đường găng):** lớp tool, vòng lặp agent CLI, bộ câu hỏi đánh giá.
-6. **M5 — Experiments & report:** E1–E9, cost accounting, đánh giá trade-offs, failure modes và giới hạn.
+   - **M4a — Nghiên cứu AI agent (song song, không nằm trên đường găng):** hoàn thiện tài liệu nghiên cứu, thiết kế tool và phương pháp đánh giá; không triển khai nguyên mẫu.
+6. **M5 — Experiments & report:** E1–E8 (E9 chỉ ở mức thiết kế), cost accounting, đánh giá trade-offs, failure modes và giới hạn.
 7. **M6 — Optional demo:** viewer tối giản, báo cáo lịch sử nếu còn thời gian.
 
 ## 8. Phân chia công việc
@@ -127,7 +127,7 @@ Dùng `publish_at` theo đồng hồ thực cho latency, `event_time` cho xử l
 |---|---|---|
 | Cloud/DevOps | IoT Core, MSK, S3, VPC/IAM/Secrets, EC2 Spark, Terraform, monitoring/cost | Infra configs + runbooks + benchmark evidence |
 | Data/Spark (phân công giữa nhóm) | Generator (gồm kịch bản ground truth), event schemas, S1/S2/B1, data quality, Gold correctness, `crop_stage` và cảnh báo (P0-13) | Jobs + fixtures + tests + documented outputs |
-| AI agent & Validation (phân công giữa nhóm, phù hợp vai trò AI) | Lớp tool đọc Gold, agent CLI, bộ câu hỏi đánh giá (P0-14); data access/provenance tests, tenant query boundary | Agent + tool tests + kết quả E7/E9 |
+| Nghiên cứu AI agent & Validation (phân công giữa nhóm, phù hợp vai trò AI) | Nghiên cứu tích hợp AI agent (P0-14, tài liệu); data access/provenance tests, tenant query boundary | research/04 hoàn chỉnh + kết quả E7 |
 
 Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI, nhưng cần **giao lại việc cụ thể theo Cloud Streaming**, không buộc hai người dành phần lớn công sức cho website.
 
@@ -141,7 +141,7 @@ Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI,
 - [ ] Có Terraform/runbook phù hợp, kiểm soát secrets, không public S3/Kafka tùy tiện.
 - [ ] Không suy diễn cloud autoscaling, HA end-to-end hoặc production readiness khi chưa kiểm thử.
 - [ ] Có `crop_stage` và hai cảnh báo nông học trong Gold, đối chiếu đúng với ground truth của kịch bản (E8).
-- [ ] Có agent CLI tối thiểu với tool tests và kết quả trên bộ câu hỏi chuẩn, không rò rỉ chéo tenant (E9).
+- [ ] Có tài liệu nghiên cứu tích hợp AI agent (YC4): so sánh phương án, thiết kế tool, quy tắc cách ly tenant, phương pháp đánh giá E9; nguyên mẫu để giai đoạn sau.
 - [ ] Có tài liệu nghiên cứu YC1, YC2, YC4 trong `docs/research/`.
 - [ ] Website và chatbot web không phải điều kiện nghiệm thu.
 
@@ -155,7 +155,7 @@ Ba thành viên vẫn có thể dùng các vai trò Cloud/DevOps, FullStack, AI,
 6. Chi phí AWS tối đa và cơ chế dừng cluster, giữ lại dữ liệu S3, hạn chế rủi ro tài nguyên tồn tại sau demo.
 7. Cơ chế quan sát kết quả: CLI/notebook hay viewer read-only; thống nhất không biến thành subproject website.
 8. Ngưỡng cảnh báo `drought_at_flowering` và `waterlogging` (đề xuất trong [data-contract](data-contract.md#phân-tích-cây-mè-trong-gold-p0-13)), số giờ liên tiếp, mức nghiêm trọng; thời điểm bắt đầu kịch bản Generator phải nằm trong vụ theo `sowing_date`.
-9. Nhà cung cấp LLM có tool-calling cho agent, giới hạn chi phí, cách quản lý API key.
+9. ~~Nhà cung cấp LLM cho agent~~ — không cần chốt trong đồ án chuyên ngành vì agent dừng ở mức nghiên cứu (ADR-0007); research/04 nêu các lựa chọn để quyết định ở giai đoạn sau.
 10. Xác thực Spark → MSK (đề xuất IAM auth, SCRAM chỉ cho IoT Core) và KMS customer-managed key cho secret `AmazonMSK_*`.
 
 ## 11. Future improvements (không phải Đồ án Chuyên ngành)

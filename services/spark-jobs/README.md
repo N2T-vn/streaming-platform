@@ -4,7 +4,7 @@
 
 S1 và S2 là Structured Streaming. B1 là batch. Chạy Kafka, Spark và generator theo phần “Chạy local” bên dưới. Dùng một storage root mới cho mỗi thí nghiệm độc lập và giữ checkpoint cùng output khi khởi động lại. Chỉ chạy một writer cho mỗi root.
 
-S2 đối chiếu farm, block, node và station với danh mục trong `data/reference/`, sau đó gắn tenant theo registry local. Record sai cấu trúc đi vào Quarantine trước watermark. Silver và Quarantine ghi theo ID micro-batch để khi Spark thử lại cùng batch, output batch được ghi lại. Parquet chưa có transaction nguyên tử giữa các topic. Watermark giới hạn việc xử lý sự kiện quá trễ và khả năng deduplicate. Cần kiểm thử phục hồi riêng trước khi kết luận về mất hoặc trùng dữ liệu.
+S2 đối chiếu farm, block, node và station với danh mục trong `data/reference/`, sau đó gắn tenant theo registry local. Record sai cấu trúc đi vào Quarantine trước watermark. Bronze, Silver, Quarantine và Gold là bảng Delta Lake, chạy được trên thư mục local hoặc S3. S2 append mỗi micro-batch vào Silver/Quarantine kèm `txnAppId`/`txnVersion` (ID micro-batch), nên khi Spark thử lại cùng batch, Delta bỏ qua phần đã commit và không tạo bản trùng. Mỗi topic là một bảng riêng nên không có transaction nguyên tử giữa các topic. Watermark giới hạn việc xử lý sự kiện quá trễ và khả năng deduplicate. Cần kiểm thử phục hồi riêng trước khi kết luận về mất hoặc trùng dữ liệu.
 
 Với phiên bản S2 trước khi tách query Quarantine, khởi tạo một storage root và checkpoint mới để chạy pipeline này. Không chạy query S2 mới trên cùng checkpoint và output của phiên bản cũ.
 
@@ -15,13 +15,13 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/query_gold.py --tenant TEN-001
 ```
 
-Tham số tenant chọn dữ liệu cho thí nghiệm, chưa cung cấp xác thực hay phân quyền. X.509, IoT Core, MSK, S3 Delta, Terraform và thí nghiệm cloud vẫn thuộc các mốc tiếp theo trong `docs/scope.md`.
+Tham số tenant chọn dữ liệu cho thí nghiệm, chưa cung cấp xác thực hay phân quyền. X.509, IoT Core, MSK, Terraform và thí nghiệm cloud vẫn thuộc các mốc tiếp theo trong `docs/scope.md`.
 
 Để đối chiếu fixture seed 42, dùng storage root và checkpoint mới, chạy S1 với `--starting-offsets latest`, chờ S1 sẵn sàng, rồi phát bằng generator với `--ticks 4 --seed 42 --start-at 2026-01-10T08:00:00+07:00`. Chạy S2 và đợi xử lý xong, dừng S1/S2, rồi chạy B1. Với cùng storage root, chạy:
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root data/lakehouse-local
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root data/lakehouse-local-delta
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/tests/test_scope_regressions.py
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
@@ -38,9 +38,9 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 | Giai đoạn | Input | Việc chính | Output |
 |---|---|---|---|
-| S1 Kafka -> Bronze | JSON messages từ soil-readings, weather-readings, farm-activities | Ingest, giữ raw payload và Kafka lineage | Bronze Parquet |
-| S2 Bronze -> Silver | Bronze Parquet streaming | Parse, chuẩn hóa, gắn tenant, validate, deduplicate | Silver Parquet theo topic + Quarantine |
-| B1 Silver -> Gold | Silver soil và weather batch | Aggregate theo block/farm và cửa sổ một giờ, join weather | Gold Parquet |
+| S1 Kafka -> Bronze | JSON messages từ soil-readings, weather-readings, farm-activities | Ingest, giữ raw payload và Kafka lineage | Bronze (Delta) |
+| S2 Bronze -> Silver | Bronze Delta, đọc streaming | Parse, chuẩn hóa, gắn tenant, validate, deduplicate | Silver Delta theo topic + Quarantine |
+| B1 Silver -> Gold | Silver soil và weather batch | Aggregate theo block/farm và cửa sổ một giờ, join weather | Gold Delta |
 
 ### Bronze: input và output
 
@@ -48,13 +48,13 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 **Xử lý:** S1 không làm sạch nghiệp vụ. Nó giữ raw JSON, lấy nhanh event_id/schema_version, thêm ingested_at và ghi checkpoint.
 
-**Output:** data/lakehouse-local/bronze/events/ gồm raw_value, topic, partition, offset, kafka_timestamp, ingested_at, kafka_key, event_id và schema_version.
+**Output:** data/lakehouse-local-delta/bronze/events/ gồm raw_value, topic, partition, offset, kafka_timestamp, ingested_at, kafka_key, event_id và schema_version.
 
 Bronze là lớp lưu bằng chứng nguồn. JSON lỗi, duplicate và measurement ngoài khoảng vẫn được giữ. Việc này cho phép replay, audit và thay đổi rule validation mà không mất dữ liệu gốc.
 
 ### Silver: input và output
 
-**Input:** Bronze Parquet, đã có raw JSON và Kafka metadata.
+**Input:** bảng Bronze Delta, đã có raw JSON và Kafka metadata.
 
 **Xử lý:** S2 lọc từng topic, parse bằng schema riêng, đưa về schema chung dạng superset, gắn tenant_id, validate, tạo dedup_key và chạy watermark hai giờ.
 
@@ -90,8 +90,8 @@ Silver là lớp dữ liệu đã typed và được đánh giá chất lượng
 
 **Output:**
 
-- data/lakehouse-local/gold/block_hourly_metrics/
-- data/lakehouse-local/gold/block_alerts/ — `alert_id` xác định (`block_id:alert_type:window_start`), chạy lại B1 không tạo cảnh báo trùng.
+- data/lakehouse-local-delta/gold/block_hourly_metrics/
+- data/lakehouse-local-delta/gold/block_alerts/ — `alert_id` xác định (`block_id:alert_type:window_start`), chạy lại B1 không tạo cảnh báo trùng.
 
 Gold là dữ liệu đã tổng hợp để dashboard/API, không còn là từng message cảm biến. Weather thiếu được biểu diễn bằng null; rain bằng 0 chỉ có nghĩa là đã có weather record và không mưa.
 
@@ -106,7 +106,7 @@ Job: s1_kafka_to_bronze.py
 3. Giữ value thành raw_value.
 4. Lấy event_id/schema_version nếu có.
 5. Thêm ingested_at.
-6. Ghi append vào Bronze Parquet.
+6. Ghi append vào bảng Bronze Delta.
 7. Lưu checkpoint.
 
 S1 mặc định trigger mỗi 10 giây. Đây là processing-time trigger: Spark gom các message mới thành micro-batch, không thay đổi event_time trong payload.
@@ -115,7 +115,7 @@ S1 mặc định trigger mỗi 10 giây. Đây là processing-time trigger: Spar
 
 Job: s2_bronze_to_silver.py
 
-1. Đọc schema Bronze trước rồi mới readStream Parquet.
+1. readStream bảng Bronze Delta (schema lấy từ Delta log).
 2. Lọc soil-readings, weather-readings và farm-activities.
 3. parse_topic parse từng JSON bằng schema riêng.
 4. Chuẩn hóa measured_at, observed_at và performed_at thành event_time.
@@ -139,7 +139,7 @@ Job: b1_silver_to_gold.py
 5. Left join weather aggregate vào soil aggregate bằng tenant_id, farm_id và hour.
 6. Tính completeness; bốn mẫu/giờ tương ứng 100% trong Generator hiện tại.
 7. Gắn `variety_code`, `days_after_sowing`, `crop_stage` theo block.
-8. Ghi overwrite Gold Parquet `block_hourly_metrics`.
+8. Ghi overwrite bảng Gold Delta `block_hourly_metrics` trong một commit.
 9. Tính và ghi overwrite `block_alerts`:
    - `drought_at_flowering`: `crop_stage` ∈ {flowering, capsule} và độ ẩm trung bình giờ < `WP + 0.5 × (FC − WP)` trong ≥ 2 giờ liên tiếp; `critical` nếu dưới WP.
    - `waterlogging`: độ ẩm trung bình giờ ≥ `FC + 10` điểm phần trăm trong ≥ 3 giờ liên tiếp; `critical` nếu `drainage = poor`.
@@ -160,9 +160,7 @@ Lợi ích:
 
 ## Parquet và Delta Lake
 
-Bronze, Silver và Gold hiện đều là Parquet. Parquet là file format dạng cột, có schema và nén tốt, nhưng không tự có transaction, versioning hoặc time travel.
-
-Delta Lake chưa được áp dụng. Code chưa dùng format delta, chưa có Delta runtime/dependency và chưa có _delta_log. Delta là hướng nâng cấp storage sau này, không phải backend hiện tại.
+Bronze, Silver, Quarantine và Gold là bảng Delta Lake ([ADR-0002](../../docs/adr/0002-use-delta-lake.md)). Dữ liệu vẫn nằm trong file Parquet, nhưng `_delta_log/` ghi lại commit nên bên đọc chỉ thấy commit đã hoàn tất, có versioning và time travel. Mỗi bảng chỉ có một job ghi (S1 → Bronze, S2 → Silver/Quarantine, B1 → Gold).
 
 
 ## Vai trò
@@ -177,13 +175,13 @@ S1/S2 là streaming jobs; B1 chỉ dùng batch `read`/`write`. Chi tiết xem [d
 
 ## Thành phần
 
-- [s1_kafka_to_bronze.py](s1_kafka_to_bronze.py): raw Kafka payload và metadata vào local Parquet Bronze.
+- [s1_kafka_to_bronze.py](s1_kafka_to_bronze.py): raw Kafka payload và metadata vào bảng Bronze Delta (local hoặc S3).
 - [s2_bronze_to_silver.py](s2_bronze_to_silver.py): parse, validate, tenant mapping, deduplicate, quality flags và Quarantine.
 - [b1_silver_to_gold.py](b1_silver_to_gold.py): aggregate soil/weather độc lập theo hourly event-time rồi join, overwrite Gold deterministic.
 - [common.py](common.py): schemas, paths và development farm-to-tenant registry.
 - [tests/run_tests.py](tests/run_tests.py): regression test cho malformed JSON, duplicate, invalid measurement, tenant isolation và rainfall join.
 
-Local output nằm dưới `data/lakehouse-local/`; Parquet là backend phát triển hiện tại. S3 + Delta Lake là target Phase 1.
+Output mặc định nằm dưới `data/lakehouse-local-delta/`; dùng `--storage-root s3` để ghi lên S3 (xem [development-guide](../../docs/development-guide.md#chạy-với-lakehouse-trên-s3)). Package Delta, Kafka và S3A khai báo trong [conf/spark-defaults.conf](conf/spark-defaults.conf).
 
 ## Chạy local
 
@@ -195,10 +193,9 @@ Terminal 1 — S1:
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/spark-ivy `
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 `
+  /opt/spark/bin/spark-submit `
   services/spark-jobs/s1_kafka_to_bronze.py `
-  --bootstrap-server kafka:29092 --storage-root data/lakehouse-local `
+  --bootstrap-server kafka:29092 --storage-root data/lakehouse-local-delta `
   --starting-offsets earliest
 ```
 
@@ -207,7 +204,7 @@ Terminal 2 — S2:
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/s2_bronze_to_silver.py `
-  --storage-root data/lakehouse-local --shuffle-partitions 8
+  --storage-root data/lakehouse-local-delta --shuffle-partitions 8
 ```
 
 Terminal 3 — Generator host:
@@ -223,7 +220,7 @@ Sau khi S1/S2 xử lý xong, dừng query bằng `Ctrl+C`, rồi chạy B1:
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/b1_silver_to_gold.py `
-  --storage-root data/lakehouse-local
+  --storage-root data/lakehouse-local-delta
 ```
 
 Regression test:
@@ -303,7 +300,7 @@ details có thể khác cấu trúc theo loại hoạt động, nên S2 giữ ra
 - parse_topic: lọc một topic, parse raw_value theo schema riêng, giữ metadata và đổi trường thời gian thành event_time.
 - prepare_silver: parse ba topic, bổ sung cột null, unionByName, map farm sang tenant, tạo các cột lỗi và dedup_key.
 - write_batch: chạy cho từng micro-batch hợp lệ, loại duplicate trong batch, gắn measurement_valid và ghi Silver theo topic.
-- main: đọc Bronze streaming với schema Parquet đã suy ra trước, chạy query Quarantine và query Silver với checkpoint riêng. Query Silver áp dụng watermark hai giờ và deduplicate.
+- main: đọc Bronze Delta bằng readStream, chạy query Quarantine và query Silver với checkpoint riêng. Query Silver áp dụng watermark hai giờ và deduplicate.
 
 structural_error có nghĩa record không đáng tin về cấu trúc/identity, ví dụ JSON hỏng, thiếu event ID, farm không có registry hoặc thiếu thời gian. measurement_invalid_reason chỉ ra giá trị đo bất thường. Hai loại lỗi này cố ý được xử lý khác nhau để không làm mất dữ liệu có thể hữu ích cho audit.
 
@@ -337,4 +334,4 @@ Với Generator hiện tại, event time cách nhau 15 phút nên một giờ k�
 
 Parquet là định dạng file dạng cột có schema và nén tốt, phù hợp để Spark đọc/ghi. Nó không tự cung cấp transaction, versioning hoặc time travel.
 
-Code hiện tại dùng read.parquet và write.parquet cho Bronze, Silver và Gold. Delta Lake chưa được áp dụng: chưa có Delta runtime/dependency, chưa dùng format delta và chưa có _delta_log. Khi cần chuyển sang Delta, cả dependency, read/write format, checkpoint và chiến lược table management phải được cập nhật.
+Code đọc/ghi bằng `format("delta")`. S1 ghi Bronze bằng Delta streaming sink; S2 đọc Bronze bằng Delta streaming source và append idempotent theo ID micro-batch; B1 overwrite Gold trong một commit nên chạy lại cho kết quả xác định. Delta trên S3 dùng log store một driver, vì vậy không chạy hai bản của cùng một job vào cùng storage root.

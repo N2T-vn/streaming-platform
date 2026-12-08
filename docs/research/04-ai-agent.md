@@ -1,13 +1,15 @@
 # YC4 — Tích hợp AI agent: nghiên cứu và đánh giá khả thi
 
-> **Kết luận ngắn:** tích hợp AI agent **khả thi ở mức nguyên mẫu tối thiểu** với codebase hiện tại, nếu agent chỉ **đọc** kết quả phân tích đã có (Gold + dữ liệu tham chiếu) qua một tập **tool có tham số, giới hạn theo tenant**. Agent không nằm trên đường găng của pipeline cloud streaming và không là đối tượng của các thí nghiệm cloud. Ước lượng **5–7 ngày công** cho một thành viên, làm song song với phần cloud. Các hướng agent can thiệp vào pipeline hoặc tự động ra quyết định **không khả thi** trong Phase 1.
+> **Phạm vi trong đồ án chuyên ngành:** YC4 dừng ở **mức nghiên cứu**: so sánh phương án, chọn phương án, thiết kế và phương pháp đánh giá. Nhóm không triển khai nguyên mẫu trong giai đoạn này để dồn thời gian cho phần cloud streaming; nguyên mẫu chuyển sang luận văn tốt nghiệp ([ADR-0007](../adr/0007-ai-agent-research-only.md)).
+>
+> **Kết luận nghiên cứu:** tích hợp AI agent **khả thi ở mức nguyên mẫu tối thiểu** với codebase hiện tại, nếu agent chỉ **đọc** kết quả phân tích đã có (Gold + dữ liệu tham chiếu) qua một tập **tool có tham số, giới hạn theo tenant**. Agent không nằm trên đường găng của pipeline cloud streaming và không là đối tượng của các thí nghiệm cloud. Ước lượng **5–7 ngày công** cho một thành viên, làm song song với phần cloud. Các hướng agent can thiệp vào pipeline hoặc tự động ra quyết định **không khả thi** trong Phase 1.
 
 ## 1. Diễn giải yêu cầu
 
 Đề tài yêu cầu “*nghiên cứu giải pháp tích hợp AI agent trong giải pháp*”. Nhóm diễn giải ở hai mức:
 
 1. **Nghiên cứu (bắt buộc):** khảo sát các cách tích hợp agent vào một nền tảng dữ liệu dòng, đánh giá phương án theo rủi ro, chi phí, độ tin cậy, và chọn phương án phù hợp.
-2. **Nguyên mẫu (tối thiểu):** chứng minh phương án được chọn hoạt động trên dữ liệu thật của pipeline, có bộ đánh giá, và tôn trọng cách ly tenant.
+2. **Nguyên mẫu (giai đoạn sau):** chứng minh phương án được chọn hoạt động trên dữ liệu thật của pipeline, có bộ đánh giá, và tôn trọng cách ly tenant. Trong đồ án chuyên ngành, mức này chỉ được đặc tả (mục 4), chưa triển khai.
 
 Agent **không** thay thế phần phân tích trong pipeline (S2/B1). Pipeline tạo ra số liệu đáng tin cậy; agent giúp người quản lý **hỏi** số liệu đó bằng ngôn ngữ tự nhiên.
 
@@ -55,7 +57,7 @@ Lớp tool (Python, tenant cố định khi khởi tạo)
    ├── get_alerts(block_id?, from?, to?)  → output cảnh báo của P0-13
    └── lookup_protocol(stage | activity)  → protocol.json, varieties.json
    ▼
-DuckDB đọc Gold (local Parquet → Delta trên S3 sau M2)
+DuckDB đọc Gold Delta (local hoặc S3, extension delta)
 ```
 
 **Quy tắc an toàn:**
@@ -74,8 +76,8 @@ DuckDB đọc Gold (local Parquet → Delta trên S3 sau M2)
 
 | Mức | Nội dung | Ước lượng |
 |---|---|---|
-| **P0 — bắt buộc** | Tài liệu này (nghiên cứu + lựa chọn); lớp tool đọc Gold/tham chiếu qua DuckDB có kiểm tra tenant; tool tests; vòng lặp agent CLI với một LLM có tool-calling; bộ câu hỏi đánh giá và kết quả | 5–7 ngày công |
-| P1 — nếu còn thời gian | Chạy agent trên dữ liệu Gold trên S3; tool kiểm tra tuân thủ quy trình; tích hợp vào viewer read-only | 2–3 ngày công |
+| **Đồ án chuyên ngành (P0-14)** | Tài liệu này: so sánh phương án, lựa chọn, thiết kế lớp tool và quy tắc cách ly tenant, phương pháp đánh giá E9, rủi ro và giới hạn | Đã có; hoàn thiện khi viết báo cáo |
+| Luận văn tốt nghiệp | Nguyên mẫu: lớp tool đọc Gold/tham chiếu qua DuckDB có kiểm tra tenant; tool tests; vòng lặp agent CLI với một LLM có tool-calling; bộ câu hỏi và kết quả E9; đọc Gold trên S3 | 5–7 ngày công |
 | Phase 2 | Agent phát hiện bất thường trên luồng; gợi ý hành động có người duyệt; dùng dịch vụ LLM trên cloud (ví dụ Amazon Bedrock) | — |
 
 **Phụ thuộc:** tool `get_block_status` và `get_alerts` cần P0-13 (giai đoạn sinh trưởng + cảnh báo trong Gold). Trước khi có, có thể phát triển trên fixture giả lập cùng schema.

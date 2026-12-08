@@ -9,7 +9,7 @@
 | Integration | Kafka + Spark local | Đọc/ghi và checkpoint |
 | End-to-end | Replay → Bronze → Silver → Gold | Đối soát toàn pipeline |
 | Agronomic (P0-13) | `crop_stage`, cảnh báo `drought_at_flowering`/`waterlogging` so với kịch bản ground truth | Không bỏ sót, không cảnh báo giả, chạy lại không trùng (E8) |
-| Agent (P0-14) | Tool tests không cần LLM; bộ câu hỏi chuẩn | Đúng số liệu, không rò rỉ chéo tenant (E9) |
+| Agent (P0-14) | Chỉ đặc tả phương pháp trong research/04; không chạy trong đồ án chuyên ngành | (E9 khi có nguyên mẫu) |
 | Evaluation | Local baseline vs IoT Core → MSK → Spark EC2 → S3 Delta | Latency, throughput, lag, recovery, file count, cost (E1–E7 trong [scope](scope.md)) |
 
 ## S1/S2/B1 correctness
@@ -68,7 +68,7 @@ docker compose -f infra/docker-compose.yml --env-file .env run --rm kafka-init
 Xóa các thư mục output đã dùng trong smoke test hoặc local regression:
 
 ```powershell
-$sparkRoots = @("data/lakehouse-local", "data/lakehouse-local-smoke")
+$sparkRoots = @("data/lakehouse-local-delta", "data/lakehouse-delta-smoke", "data/lakehouse-local", "data/lakehouse-local-smoke")
 foreach ($root in $sparkRoots) {
   if (Test-Path -LiteralPath $root) {
     Remove-Item -LiteralPath $root -Recurse -Force

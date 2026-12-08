@@ -4,7 +4,7 @@
 
 ## 1. Định hướng
 
-Hệ thống là một **nền tảng cloud streaming** cho dữ liệu vùng trồng mè: **truyền dẫn** qua AWS IoT Core và Amazon MSK, **xử lý** bằng Spark (Structured Streaming + Batch) trên EC2, **lưu trữ** trong Data Lakehouse Delta Lake trên Amazon S3. Lớp ứng dụng được giản lược: kết quả được khai thác qua công cụ truy vấn và AI agent dạng CLI/notebook; không có website trong P0.
+Hệ thống là một **nền tảng cloud streaming** cho dữ liệu vùng trồng mè: **truyền dẫn** qua AWS IoT Core và Amazon MSK, **xử lý** bằng Spark (Structured Streaming + Batch) trên EC2, **lưu trữ** trong Data Lakehouse Delta Lake trên Amazon S3. Lớp ứng dụng được giản lược: kết quả được khai thác qua công cụ truy vấn theo tenant (CLI/notebook) và một dashboard vận hành chỉ đọc cho nhóm nghiên cứu; AI agent dừng ở mức nghiên cứu và thiết kế ([ADR-0007](adr/0007-ai-agent-research-only.md)). Không có website cho người dùng cuối trong P0.
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
     end
     subgraph Consume["Khai thác kết quả"]
         Q[Query CLI / notebook]
-        AG[AI agent<br/>tool-calling, tenant-scoped]
+        AG[AI agent<br/>chỉ thiết kế, chưa triển khai]
     end
     REF[(Reference data<br/>farms · blocks · varieties · protocol)]
 
@@ -66,7 +66,7 @@ flowchart LR
 | Spark S1/S2/B1 | Bronze/Silver/Gold, chất lượng dữ liệu, loại trùng, tổng hợp, phân tích nông học | Không phục vụ truy vấn trực tiếp cho người dùng |
 | S3 + Delta Lake | Nguồn sự thật cho dữ liệu phân tích; ACID, time travel, xử lý lại từ Bronze | Không phục vụ trạng thái realtime độ trễ thấp |
 | Reference data | Registry farm/block/thiết bị, giống, quy trình | Không do thiết bị cung cấp |
-| Query CLI / AI agent | Đọc Gold và tham chiếu qua tool có tham số, tenant cố định | Không chạy SQL tự do, không có credential ghi |
+| Query CLI (AI agent: chỉ thiết kế) | Đọc Gold và tham chiếu qua tool có tham số, tenant cố định | Không chạy SQL tự do, không có credential ghi |
 
 ## 4. Cách ly tenant
 

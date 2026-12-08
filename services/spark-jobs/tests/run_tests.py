@@ -70,6 +70,17 @@ def main() -> None:
     late_result = prepare_silver(spark.createDataFrame([Row(**late)])).first()
     assert late_result.event_time is not None and late_result.structural_error is None
 
+    # Cloud provenance: IoT Rule adds ingest_client_id/iot_received_at_ms; a gateway
+    # may only send its own farm's data, and both fields are optional locally.
+    cloud = rows[0].asDict()
+    cloud["raw_value"] = cloud["raw_value"][:-1] + ',"ingest_client_id":"DT-TMU-01","iot_received_at_ms":1767229800123}'
+    spoofed = dict(cloud, offset=100, raw_value=cloud["raw_value"].replace('"ingest_client_id":"DT-TMU-01"', '"ingest_client_id":"DT-CLA-02"'))
+    provenance = {row.offset: row for row in prepare_silver(spark.createDataFrame([Row(**cloud), Row(**spoofed)])).collect()}
+    assert provenance[1].structural_error is None and provenance[1].ingest_client_id == "DT-TMU-01"
+    assert provenance[1].iot_received_at is not None
+    assert provenance[100].structural_error == "ingest_client_mismatch"
+    assert prepare_silver(bronze).where(col("ingest_client_id").isNotNull()).count() == 0
+
     # B1 is deterministic: rerunning the same input produces the same rows.
     rerun = build_gold(soil, weather).collect()
     assert sorted(gold, key=lambda row: (row.tenant_id, row.block_id)) == sorted(rerun, key=lambda row: (row.tenant_id, row.block_id))

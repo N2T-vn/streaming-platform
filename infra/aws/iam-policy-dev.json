@@ -2,22 +2,58 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListLakehouseDevPrefixes",
+      "Sid": "BucketLocation",
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": "s3:GetBucketLocation",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME"
+    },
+    {
+      "Sid": "ListDevExpArtifactPrefixes",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME",
       "Condition": {
-        "StringLike": { "s3:prefix": ["", "dev", "dev/*", "dev-*"] }
+        "StringLike": {
+          "s3:prefix": [
+            "",
+            "dev",
+            "dev/*",
+            "dev-*",
+            "exp-*",
+            "artifacts",
+            "artifacts/*"
+          ]
+        }
       }
     },
     {
       "Sid": "ReadWriteLakehouseDevPrefixes",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
       "Resource": [
         "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/dev/*",
         "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/dev-*"
       ]
+    },
+    {
+      "Sid": "ReadExperimentResults",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/exp-*"
+    },
+    {
+      "Sid": "UploadCodeArtifacts",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/artifacts/*"
     }
   ]
 }

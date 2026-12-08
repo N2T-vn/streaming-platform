@@ -1,8 +1,14 @@
-"""Generate or replay JSON events into the Kafka input topics.
+"""Generate or replay JSON events into Kafka (local) or AWS IoT Core over MQTT (cloud).
 
 Default mode generates synthetic events.  The event timestamp models the
 sensor clock (15 minutes between readings), while the simulated send clock
 can use a much smaller interval (15 seconds by default) for real-time demos.
+
+Sinks (--sink):
+  kafka  publish straight to the Kafka input topics: local Kafka (--kafka-auth none)
+         or Amazon MSK from inside the VPC (--kafka-auth iam | scram)
+  mqtt   act as one gateway per farm: MQTT/TLS with that farm's X.509 certificate,
+         topic <prefix>/<farm_id>/<stream>, QoS 1 (docs/data-contract.md, MQTT section)
 """
 
 from __future__ import annotations
@@ -264,7 +270,281 @@ def generate_events(
     return events
 
 
-def publish_events(events: Iterable[ReplayEvent], producer: Any, speed: float, max_events: int | None) -> int:
+DEFAULT_TOPIC_PARTITIONS = {"soil-readings": 6, "weather-readings": 3, "farm-activities": 3}
+
+
+def kafka_security_config(auth: str, region: str) -> dict[str, Any]:
+    """kafka-python settings for local Kafka (none) or Amazon MSK (iam on port 9098, scram on 9096)."""
+    if auth == "none":
+        return {}
+    if auth == "scram":
+        username = os.getenv("KAFKA_SASL_USERNAME", "")
+        password = os.getenv("KAFKA_SASL_PASSWORD", "")
+        if not username or not password:
+            raise ValueError("--kafka-auth scram reads KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD from the environment")
+        return {
+            "security_protocol": "SASL_SSL",
+            "sasl_mechanism": "SCRAM-SHA-512",
+            "sasl_plain_username": username,
+            "sasl_plain_password": password,
+        }
+    if auth == "iam":
+        # Signs with the default AWS credential chain: the EC2 instance role in the cloud.
+        return {
+            "security_protocol": "SASL_SSL",
+            "sasl_mechanism": "OAUTHBEARER",
+            "sasl_oauth_token_provider": _msk_iam_token_provider(region),
+        }
+    raise ValueError(f"unknown --kafka-auth {auth!r}")
+
+
+def _msk_iam_token_provider(region: str) -> Any:
+    try:
+        from aws_msk_iam_sasl_signer import MSKAuthTokenProvider
+    except ImportError as exc:
+        raise RuntimeError(
+            "Missing dependency 'aws-msk-iam-sasl-signer-python'. Install it with: "
+            "python -m pip install -r services/replayer/requirements.txt"
+        ) from exc
+    try:  # the base class moved between kafka-python releases
+        from kafka.sasl.oauth import AbstractTokenProvider
+    except ImportError:
+        try:
+            from kafka.oauth.abstract import AbstractTokenProvider
+        except ImportError:
+            AbstractTokenProvider = object
+
+    class MSKTokenProvider(AbstractTokenProvider):
+        def token(self) -> str:
+            token, _expiry_ms = MSKAuthTokenProvider.generate_auth_token(region)
+            return token
+
+    return MSKTokenProvider()
+
+
+def topic_partitions(spec: str | None) -> dict[str, int]:
+    """Partitions per input topic from TOPICS="name:partitions ..." (only the three input topics)."""
+    partitions = dict(DEFAULT_TOPIC_PARTITIONS)
+    for entry in (spec or "").split():
+        name, _, count = entry.partition(":")
+        if name in partitions and count.isdigit():
+            partitions[name] = int(count)
+    return partitions
+
+
+class KafkaSink:
+    """Publish to the Kafka input topic named after the stream, keyed by block/farm."""
+
+    name = "Kafka"
+
+    def __init__(self, bootstrap_server: str, auth: str = "none", region: str = "ap-southeast-1"):
+        try:
+            from kafka import KafkaProducer
+        except ImportError as exc:
+            raise RuntimeError(
+                "Missing dependency 'kafka-python'. Install it with: "
+                "python -m pip install -r services/replayer/requirements.txt"
+            ) from exc
+        self.target = f"{bootstrap_server} (auth={auth})"
+        self.security = kafka_security_config(auth, region)
+        self.bootstrap_server = bootstrap_server
+        self.producer = KafkaProducer(
+            bootstrap_servers=bootstrap_server.split(","),
+            key_serializer=lambda value: value.encode("utf-8"),
+            value_serializer=lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+            acks="all",
+            retries=5,
+            # MSK t3 brokers accept only a few new IAM connections per second.
+            reconnect_backoff_ms=1000,
+            **self.security,
+        )
+
+    def ensure_topics(self, partitions: dict[str, int], replication_factor: int, retention_ms: int) -> None:
+        """Create the input topics that do not exist yet (MSK has auto-create turned off)."""
+        from kafka.admin import KafkaAdminClient, NewTopic
+
+        admin = KafkaAdminClient(bootstrap_servers=self.bootstrap_server.split(","), reconnect_backoff_ms=1000, **self.security)
+        try:
+            existing = set(admin.list_topics())
+            missing = [
+                NewTopic(name, count, replication_factor, topic_configs={"retention.ms": str(retention_ms)})
+                for name, count in partitions.items() if name not in existing
+            ]
+            if missing:
+                admin.create_topics(missing)
+            for name, count in partitions.items():
+                state = "created" if any(topic.name == name for topic in missing) else "exists"
+                print(f"topic {name}: partitions={count} replication={replication_factor} ({state})")
+        finally:
+            admin.close()
+
+    def send(self, event: ReplayEvent, payload: dict[str, Any]) -> str:
+        future = self.producer.send(
+            event.topic,
+            key=event.key,
+            value=payload,
+            headers=[("schema_version", str(payload["schema_version"]).encode("utf-8"))],
+        )
+        metadata = future.get(timeout=30)
+        return f"{event.topic} key={event.key} partition={metadata.partition} offset={metadata.offset}"
+
+    def close(self) -> None:
+        self.producer.flush()
+        self.producer.close()
+
+
+@dataclass(frozen=True)
+class MqttSettings:
+    endpoint: str
+    port: int
+    cert_dir: Path
+    topic_prefix: str
+    ca_file: str
+    cert_template: str
+    key_template: str
+    client_farm: str | None  # use this farm's identity for every message (E7 test)
+    timeout_seconds: float
+
+
+class MqttSink:
+    """Publish like the farm gateways: one MQTT/TLS connection per farm, QoS 1.
+
+    The client ID is the farm id, which is also the IoT thing name, so the IoT
+    Policy variable ${iot:Connection.Thing.ThingName} limits each gateway to
+    <prefix>/<its farm>/*.  Certificate files are looked up in cert_dir as
+    <farm_id>.cert.pem and <farm_id>.private.key plus the Amazon root CA.
+    """
+
+    name = "AWS IoT Core"
+
+    def __init__(self, settings: MqttSettings, client_factory: Any = None):
+        if not settings.endpoint:
+            raise ValueError("--iot-endpoint is required with --sink mqtt (aws iot describe-endpoint --endpoint-type iot:Data-ATS)")
+        self.settings = settings
+        self.target = f"{settings.endpoint}:{settings.port}"
+        self.client_factory = client_factory or _paho_client
+        self.clients: dict[str, Any] = {}
+
+    def topic_for(self, event: ReplayEvent, payload: dict[str, Any]) -> str:
+        return f"{self.settings.topic_prefix}/{payload['farm_id']}/{event.topic}"
+
+    def credential_files(self, farm_id: str) -> tuple[Path, Path, Path]:
+        cert_dir = self.settings.cert_dir
+        return (
+            cert_dir / self.settings.ca_file,
+            cert_dir / self.settings.cert_template.format(farm_id=farm_id),
+            cert_dir / self.settings.key_template.format(farm_id=farm_id),
+        )
+
+    def check_credentials(self, farm_ids: Iterable[str]) -> None:
+        """Fail before connecting if a certificate, key or CA file is missing."""
+        identities = {self.settings.client_farm} if self.settings.client_farm else set(farm_ids)
+        missing = [str(path) for farm_id in sorted(identities) for path in self.credential_files(farm_id) if not path.is_file()]
+        if missing:
+            raise FileNotFoundError("Missing IoT credential files:\n  " + "\n  ".join(sorted(set(missing))))
+
+    def client_for(self, farm_id: str) -> Any:
+        identity = self.settings.client_farm or farm_id
+        if identity not in self.clients:
+            ca_file, cert_file, key_file = self.credential_files(identity)
+            self.clients[identity] = self.client_factory(
+                client_id=identity,
+                endpoint=self.settings.endpoint,
+                port=self.settings.port,
+                ca_file=ca_file,
+                cert_file=cert_file,
+                key_file=key_file,
+                timeout=self.settings.timeout_seconds,
+            )
+        return self.clients[identity]
+
+    def send(self, event: ReplayEvent, payload: dict[str, Any]) -> str:
+        topic = self.topic_for(event, payload)
+        client = self.client_for(payload["farm_id"])
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        client.publish_qos1(topic, body)
+        return f"{topic} client_id={client.client_id} qos=1"
+
+    def close(self) -> None:
+        for client in self.clients.values():
+            client.close()
+
+
+class _PahoGateway:
+    """Minimal paho-mqtt wrapper: connect with mutual TLS, publish QoS 1, wait for PUBACK."""
+
+    def __init__(self, client_id: str, endpoint: str, port: int, ca_file: Path, cert_file: Path, key_file: Path, timeout: float):
+        import threading
+
+        import paho.mqtt.client as mqtt
+
+        self.client_id = client_id
+        self.timeout = timeout
+        self.connected = threading.Event()
+        self.connect_error: str | None = None
+        self.disconnect_reason: str | None = None
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv311)
+        self.client.tls_set(ca_certs=str(ca_file), certfile=str(cert_file), keyfile=str(key_file))
+        self.client.on_connect = self._on_connect
+        self.client.on_disconnect = self._on_disconnect
+        try:
+            self.client.connect(endpoint, port, keepalive=60)
+        except OSError as exc:  # DNS failure, refused connection, TLS handshake error
+            raise RuntimeError(
+                f"Cannot open MQTT/TLS connection to {endpoint}:{port} as {client_id!r}: {exc}. "
+                "Check --iot-endpoint (ATS endpoint), the network, and the certificate/key/CA files."
+            ) from exc
+        self.client.loop_start()
+        if not self.connected.wait(timeout):
+            self.close()
+            raise RuntimeError(
+                f"MQTT connect as {client_id!r} failed: {self.connect_error or 'timed out'}. "
+                "Check the endpoint, that the certificate is ACTIVE and attached to the thing, and the IoT Policy iot:Connect."
+            )
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties) -> None:
+        if reason_code.is_failure:
+            self.connect_error = str(reason_code)
+        else:
+            self.connected.set()
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties) -> None:
+        self.connected.clear()
+        self.disconnect_reason = str(reason_code)
+
+    def publish_qos1(self, topic: str, body: bytes) -> None:
+        info = self.client.publish(topic, body, qos=1)
+        try:
+            info.wait_for_publish(timeout=self.timeout)
+        except (RuntimeError, ValueError) as exc:
+            raise RuntimeError(self._rejected(topic, str(exc))) from exc
+        if not info.is_published():
+            raise RuntimeError(self._rejected(topic, self.disconnect_reason or "no PUBACK before timeout"))
+
+    def _rejected(self, topic: str, reason: str) -> str:
+        # IoT Core closes the connection when a policy denies a publish.
+        return (
+            f"Publish to {topic!r} as {self.client_id!r} was not acknowledged ({reason}). "
+            "If this gateway is not allowed to publish to that farm, this is the expected E7 result."
+        )
+
+    def close(self) -> None:
+        self.client.loop_stop()
+        self.client.disconnect()
+
+
+def _paho_client(**kwargs: Any) -> _PahoGateway:
+    try:
+        import paho.mqtt.client  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "Missing dependency 'paho-mqtt'. Install it with: "
+            "python -m pip install -r services/replayer/requirements.txt"
+        ) from exc
+    return _PahoGateway(**kwargs)
+
+
+def publish_events(events: Iterable[ReplayEvent], sink: Any, speed: float, max_events: int | None) -> int:
     """Send events, using send_time for generated data and event_time for replay data."""
     previous_schedule: datetime | None = None
     published = 0
@@ -281,23 +561,11 @@ def publish_events(events: Iterable[ReplayEvent], producer: Any, speed: float, m
         payload = dict(event.payload)
         # send_time schedules replay; sent_at records the actual producer clock.
         payload["sent_at"] = datetime.now(VN_TIMEZONE).isoformat(timespec="milliseconds")
-        future = producer.send(
-            event.topic,
-            key=event.key,
-            value=payload,
-            headers=[("schema_version", str(payload["schema_version"]).encode("utf-8"))],
-        )
-        metadata = future.get(timeout=30)
+        where = sink.send(event, payload)
         published += 1
         previous_schedule = schedule_time
-        print(
-            f"[{published}] {event.topic} key={event.key} "
-            f"partition={metadata.partition} offset={metadata.offset} "
-            f"event_time={event.event_time.isoformat()} sent_at={payload['sent_at']}",
-            flush=True,
-        )
+        print(f"[{published}] {where} event_time={event.event_time.isoformat()} sent_at={payload['sent_at']}", flush=True)
 
-    producer.flush()
     return published
 
 
@@ -339,7 +607,33 @@ def write_ground_truth(scenario: str, event_start: datetime, event_interval_seco
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("generate", "replay"), default="generate")
-    parser.add_argument("--bootstrap-server", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:9092"))
+    parser.add_argument(
+        "--sink", choices=("kafka", "mqtt"), default=os.getenv("GENERATOR_SINK", "kafka"),
+        help="kafka: local Kafka topics; mqtt: AWS IoT Core as one gateway per farm",
+    )
+    parser.add_argument("--bootstrap-server", default=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:9092"),
+                        help="Comma-separated brokers; for MSK use the IAM (9098) or SCRAM (9096) bootstrap string")
+    kafka_group = parser.add_argument_group("Kafka / Amazon MSK (--sink kafka)")
+    kafka_group.add_argument("--kafka-auth", choices=("none", "iam", "scram"), default=os.getenv("KAFKA_AUTH", "none"),
+                             help="none: local Kafka; iam: MSK IAM with the EC2 role; scram: MSK SASL/SCRAM (KAFKA_SASL_USERNAME/PASSWORD)")
+    kafka_group.add_argument("--aws-region", default=os.getenv("AWS_REGION", "ap-southeast-1"))
+    kafka_group.add_argument("--create-topics", action="store_true",
+                             help="Create missing input topics before publishing (MSK); partitions from TOPICS in the environment")
+    kafka_group.add_argument("--replication-factor", type=int, default=2, help="Replication factor for --create-topics; 2 for a 2-broker MSK cluster")
+    kafka_group.add_argument("--topics-only", action="store_true", help="With --create-topics: create the topics, then exit without publishing")
+    mqtt_group = parser.add_argument_group("MQTT / AWS IoT Core (--sink mqtt)")
+    mqtt_group.add_argument("--iot-endpoint", default=os.getenv("IOT_ENDPOINT", ""),
+                            help="ATS data endpoint: aws iot describe-endpoint --endpoint-type iot:Data-ATS")
+    mqtt_group.add_argument("--iot-port", type=int, default=8883)
+    mqtt_group.add_argument("--cert-dir", type=Path, default=Path(os.getenv("IOT_CERT_DIR", "~/.agristream/certs")).expanduser(),
+                            help="Folder with <farm_id>.cert.pem, <farm_id>.private.key and the Amazon root CA; keep it outside the repository")
+    mqtt_group.add_argument("--ca-file", default="AmazonRootCA1.pem", help="Root CA file name inside --cert-dir")
+    mqtt_group.add_argument("--cert-template", default="{farm_id}.cert.pem")
+    mqtt_group.add_argument("--key-template", default="{farm_id}.private.key")
+    mqtt_group.add_argument("--topic-prefix", default=os.getenv("IOT_TOPIC_PREFIX", "agristream"))
+    mqtt_group.add_argument("--client-farm", default=None,
+                            help="Publish every message with this farm's certificate and client ID (E7: publishing to another farm must be denied)")
+    mqtt_group.add_argument("--mqtt-timeout", type=float, default=10.0, help="Seconds to wait for CONNACK/PUBACK")
     parser.add_argument("--data-dir", type=Path, default=Path("data/sample"))
     parser.add_argument("--speed", type=float, default=float(os.getenv("REPLAY_SPEED", "1")))
     parser.add_argument("--max-events", type=int, default=None)
@@ -395,27 +689,38 @@ def main() -> int:
     if args.dry_run:
         return 0
 
+    sink = build_sink(args, {event.payload["farm_id"] for event in events})
+    if args.create_topics:
+        if args.sink != "kafka":
+            raise ValueError("--create-topics only applies to --sink kafka")
+        sink.ensure_topics(topic_partitions(os.getenv("TOPICS")), args.replication_factor, int(os.getenv("TOPIC_RETENTION_MS", "604800000")))
+        if args.topics_only:
+            sink.close()
+            return 0
     try:
-        from kafka import KafkaProducer
-    except ImportError as exc:
-        raise RuntimeError(
-            "Missing dependency 'kafka-python'. Install it with: "
-            "python -m pip install -r services/replayer/requirements.txt"
-        ) from exc
-
-    producer = KafkaProducer(
-        bootstrap_servers=args.bootstrap_server,
-        key_serializer=lambda value: value.encode("utf-8"),
-        value_serializer=lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-        acks="all",
-        retries=5,
-    )
-    try:
-        published = publish_events(events, producer, args.speed, args.max_events)
+        published = publish_events(events, sink, args.speed, args.max_events)
     finally:
-        producer.close()
-    print(f"Published {published} events to Kafka at {args.bootstrap_server}")
+        sink.close()
+    print(f"Published {published} events to {sink.name} at {sink.target}")
     return 0
+
+
+def build_sink(args: argparse.Namespace, farm_ids: set[str]) -> Any:
+    if args.sink == "kafka":
+        return KafkaSink(args.bootstrap_server, args.kafka_auth, args.aws_region)
+    sink = MqttSink(MqttSettings(
+        endpoint=args.iot_endpoint,
+        port=args.iot_port,
+        cert_dir=args.cert_dir,
+        topic_prefix=args.topic_prefix,
+        ca_file=args.ca_file,
+        cert_template=args.cert_template,
+        key_template=args.key_template,
+        client_farm=args.client_farm,
+        timeout_seconds=args.mqtt_timeout,
+    ))
+    sink.check_credentials(farm_ids)
+    return sink
 
 
 if __name__ == "__main__":

@@ -67,16 +67,26 @@ services:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
 
+  # No depends_on Kafka: on EC2 Spark reads Amazon MSK and the local Kafka
+  # container is not started. Locally, start kafka before running S1.
   spark:
     build:
       context: ../services/spark-jobs
       dockerfile: Dockerfile
-    depends_on:
-      kafka:
-        condition: service_healthy
     working_dir: /opt/project
     environment:
       PYTHONPATH: /opt/project/services/spark-jobs
+      # Local default: the Kafka container. On EC2 set MSK_BOOTSTRAP_SERVERS (IAM, port 9098) and KAFKA_AUTH=iam in .env.
+      KAFKA_BOOTSTRAP_SERVERS: ${MSK_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_AUTH: ${KAFKA_AUTH:-none}
+      SPARK_CONF_DIR: /opt/project/services/spark-jobs/conf
+      # S3 lakehouse (--storage-root s3). Empty keys are fine on EC2, where the
+      # instance role supplies credentials.
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-}
+      LAKEHOUSE_PREFIX: ${LAKEHOUSE_PREFIX:-}
     volumes:
       - ../services/spark-jobs:/opt/project/services/spark-jobs
       - ../data:/opt/project/data
@@ -84,6 +94,42 @@ services:
       # test_agronomy.py imports the generator to build the ground-truth scenario.
       - ../services/replayer:/opt/project/services/replayer:ro
     command: ["sleep", "infinity"]
+
+  # Generator inside Docker, mainly on EC2 where Amazon MSK is reachable:
+  # docker compose ... run --rm generator --ticks 4 --seed 42
+  generator:
+    build:
+      context: ../services/replayer
+      dockerfile: Dockerfile
+    profiles: ["tools"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${MSK_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_AUTH: ${KAFKA_AUTH:-none}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      TOPICS: ${TOPICS:-}
+      TOPIC_RETENTION_MS: ${TOPIC_RETENTION_MS:-604800000}
+
+  # Read-only streaming dashboard (services/stream-dashboard). Started only when
+  # named: docker compose ... up -d --build stream-dashboard
+  stream-dashboard:
+    build:
+      context: ../services/stream-dashboard
+      dockerfile: Dockerfile
+    profiles: ["dashboard"]
+    working_dir: /opt/app
+    environment:
+      DASHBOARD_STORAGE_ROOT: ${DASHBOARD_STORAGE_ROOT:-s3}
+      DASHBOARD_REFRESH_SECONDS: ${DASHBOARD_REFRESH_SECONDS:-5}
+      DASHBOARD_FARMS: ${DASHBOARD_FARMS:-DT-TMU-01,DT-CLA-02}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-}
+      LAKEHOUSE_PREFIX: ${LAKEHOUSE_PREFIX:-}
+    volumes:
+      - ../data:/opt/app/data:ro
+    ports:
+      - "${BIND_IP}:${DASHBOARD_STREAM_PORT:-8501}:8501"
 
 volumes:
   kafka-data:

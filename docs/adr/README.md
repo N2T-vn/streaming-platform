@@ -10,6 +10,7 @@ ADR ghi lại các quyết định kiến trúc quan trọng: bối cảnh, lự
 | [0004](0004-operational-postgresql.md) | PostgreSQL cho dữ liệu vận hành và serving ban đầu | Superseded by 0006 | 2026-11-20 |
 | [0005](0005-cloud-streaming-iot-core-msk.md) | AWS IoT Core và Amazon MSK cho tầng truyền dẫn | Accepted | 2026-11-30 |
 | [0006](0006-reduce-application-layer.md) | Giản lược lớp ứng dụng, bỏ PostgreSQL và website khỏi P0 | Accepted | 2026-11-30 |
+| [0007](0007-ai-agent-research-only.md) | AI agent dừng ở mức nghiên cứu trong đồ án chuyên ngành | Accepted | 2026-12-08 |
 
 ## Mẫu
 

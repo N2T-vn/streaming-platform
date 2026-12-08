@@ -2,17 +2,37 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "BucketLocation",
+      "Effect": "Allow",
+      "Action": "s3:GetBucketLocation",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME"
+    },
+    {
       "Sid": "ListLakehouseCiPrefix",
       "Effect": "Allow",
-      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME",
-      "Condition": { "StringLike": { "s3:prefix": ["ci", "ci/*"] } }
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "ci",
+            "ci/*"
+          ]
+        }
+      }
     },
     {
       "Sid": "ReadWriteLakehouseCiPrefix",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
-      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/ci/*"
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/ci/*"
+      ]
     }
   ]
 }

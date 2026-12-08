@@ -29,6 +29,16 @@
       "format": "date-time",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+07:00$"
     },
+    "ingest_client_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Thêm bởi IoT Rule ở luồng cloud: client ID đã xác thực của gateway (clientid()). Không có ở luồng Kafka local."
+    },
+    "iot_received_at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Thêm bởi IoT Rule ở luồng cloud: thời điểm IoT Core nhận message (timestamp(), epoch ms). Không có ở luồng Kafka local."
+    },
     "station_id": {
       "type": "string",
       "pattern": "^WS-[A-Z]{2}-[A-Z]{3}-\\d{2}$"

@@ -14,7 +14,9 @@
 
 [`services/spark-jobs/query_gold.py`](../services/spark-jobs/query_gold.py) đọc Gold cho **một tenant được chỉ định rõ** (`--tenant` bắt buộc). Dùng cho kiểm chứng kết quả và bằng chứng cách ly tenant trong thí nghiệm. Không có chế độ đọc mọi tenant.
 
-## 3. Agent tools (P0-14)
+## 3. Agent tools (thiết kế, chưa triển khai)
+
+> Trong đồ án chuyên ngành, AI agent chỉ ở mức nghiên cứu ([ADR-0007](adr/0007-ai-agent-research-only.md)). Bảng dưới là **đặc tả thiết kế** để triển khai ở giai đoạn sau, chưa có code.
 
 Thiết kế và lý do lựa chọn: [research/04-ai-agent.md](research/04-ai-agent.md).
 

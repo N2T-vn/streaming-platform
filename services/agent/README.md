@@ -1,11 +1,11 @@
 # agent
 
-**Phụ trách:** AI · **Hạng mục:** P0-14 trong [scope](../../docs/scope.md) · **Trạng thái:** Planned
+**Phụ trách:** AI · **Hạng mục:** P0-14 trong [scope](../../docs/scope.md) · **Trạng thái:** Chỉ nghiên cứu — chưa triển khai trong đồ án chuyên ngành ([ADR-0007](../../docs/adr/0007-ai-agent-research-only.md)); cấu trúc dưới đây là kế hoạch cho giai đoạn luận văn
 
 AI agent tối thiểu dạng CLI: LLM có tool-calling chọn các tool định nghĩa sẵn để đọc Gold và dữ liệu tham chiếu, trả lời câu hỏi của người quản lý trang trại cho **một tenant được chỉ định khi khởi động**.
 
 - Nghiên cứu và đánh giá khả thi: [docs/research/04-ai-agent.md](../../docs/research/04-ai-agent.md)
-- Danh sách tool và quy tắc: [docs/interfaces.md](../../docs/interfaces.md#3-agent-tools-p0-14)
+- Danh sách tool và quy tắc: [docs/interfaces.md](../../docs/interfaces.md#3-agent-tools-thiết-kế-chưa-triển-khai)
 
 ## Cấu trúc dự kiến
 

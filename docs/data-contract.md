@@ -35,7 +35,7 @@ IoT Rule (một rule cho mỗi stream) chuyển payload vào Kafka topic cùng t
 - `ingest_client_id`: client ID đã xác thực của gateway (`clientid()`), dùng để S2 kiểm tra nguồn gửi khớp `farm_id` trong registry.
 - `iot_received_at_ms`: thời điểm IoT Core nhận message (`timestamp()`, epoch milliseconds), dùng để đo độ trễ truyền dẫn.
 
-Hai trường này vắng mặt ở chế độ local; schema phải cho phép chúng là optional. Message không chuyển được vào MSK được error action ghi vào `s3://<bucket>/iot-errors/`.
+Hai trường này vắng mặt ở chế độ local; ba JSON Schema đầu vào khai báo chúng là trường tùy chọn. Generator gửi MQTT bằng `--sink mqtt` ([services/replayer](../services/replayer/README.md#chế-độ-mqtt---sink-mqtt)). Message không chuyển được vào MSK được error action ghi vào `s3://<bucket>/iot-errors/`.
 
 ## Event fields
 

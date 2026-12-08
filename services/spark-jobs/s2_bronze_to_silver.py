@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import DataFrame
 from pyspark.sql.functions import (
     col,
     concat_ws,
@@ -16,7 +16,21 @@ from pyspark.sql.functions import (
     when,
 )
 
-from common import BLOCKS, FARMS, TENANT_BY_FARM, activity_schema, default_paths, soil_schema, topic_path_name, weather_schema
+from common import (
+    BLOCKS,
+    DEFAULT_STORAGE_ROOT,
+    FARMS,
+    STORAGE_ROOT_HELP,
+    TENANT_BY_FARM,
+    activity_schema,
+    create_spark,
+    default_paths,
+    is_delta_table,
+    join_path,
+    soil_schema,
+    topic_path_name,
+    weather_schema,
+)
 
 
 def parse_topic(bronze: DataFrame, topic: str, schema, time_field: str, id_field: str, fields: list[str]) -> DataFrame:
@@ -57,6 +71,12 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
     weather = weather.select(*[col(name) if name in weather.columns else lit(None).alias(name) for name in common])
     activity = activity.select(*[col(name) if name in activity.columns else lit(None).alias(name) for name in common])
     combined = soil.unionByName(weather).unionByName(activity)
+    # Cloud path only (IoT Rule adds them, data-contract.md "MQTT"): the authenticated
+    # gateway client ID and the time IoT Core received the message. Null locally.
+    combined = combined.withColumn("ingest_client_id", get_json_object(col("raw_value"), "$.ingest_client_id")).withColumn(
+        "iot_received_at",
+        (get_json_object(col("raw_value"), "$.iot_received_at_ms").cast("double") / 1000).cast("timestamp"),
+    )
 
     tenant_entries = []
     for farm_id, tenant_id in TENANT_BY_FARM.items():
@@ -81,6 +101,8 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
         .when(col("event_id").isNull(), lit("missing_event_id"))
         .when(col("farm_id").isNull(), lit("missing_farm_id"))
         .when(col("tenant_id").isNull(), lit("unrecognized_farm"))
+        # The gateway's IoT thing name is its farm_id: a payload claiming another farm is rejected.
+        .when(col("ingest_client_id").isNotNull() & (col("ingest_client_id") != col("farm_id")), lit("ingest_client_mismatch"))
         .when(
             col("topic").isin("soil-readings", "farm-activities")
             & (registered_farm.isNull() | (registered_farm != col("farm_id"))),
@@ -203,55 +225,85 @@ def prepare_silver(bronze: DataFrame) -> DataFrame:
     )
 
 
-def write_batch(batch: DataFrame, batch_id: int, paths: dict) -> None:
+def append_idempotent(frame: DataFrame, path: str, app_id: str, batch_id: int) -> None:
+    """Append one micro-batch to a Delta table at most once.
+
+    Delta records (txnAppId, txnVersion) in the table log and skips a write
+    whose version it has already committed, so a micro-batch replayed after a
+    failure does not duplicate rows. The app id is tied to the checkpoint
+    location: a new checkpoint restarts batch ids at 0 and must not be skipped.
+    """
+    (
+        frame.write.format("delta")
+        .mode("append")
+        .option("txnAppId", app_id)
+        .option("txnVersion", batch_id)
+        .save(path)
+    )
+
+
+def write_batch(batch: DataFrame, batch_id: int, paths: dict, app_id: str) -> None:
     batch = batch.dropDuplicates(["dedup_key"])
     valid = batch.withColumn("measurement_valid", col("measurement_invalid_reason").isNull())
     for topic in ("soil-readings", "weather-readings", "farm-activities"):
         topic_batch = valid.where(col("topic") == topic).drop("structural_error")
         if not topic_batch.isEmpty():
-            topic_batch.write.mode("overwrite").parquet(
-                str(paths["silver"] / topic_path_name(topic) / f"batch-{batch_id:020d}")
-            )
+            append_idempotent(topic_batch, join_path(paths["silver"], topic_path_name(topic)), app_id, batch_id)
 
 
-def write_quarantine(batch: DataFrame, batch_id: int, paths: dict) -> None:
+def write_quarantine(batch: DataFrame, batch_id: int, paths: dict, app_id: str) -> None:
     quarantine = batch.withColumn("quarantine_reason", col("structural_error"))
     if not quarantine.isEmpty():
-        quarantine.write.mode("overwrite").parquet(str(paths["quarantine"] / f"batch-{batch_id:020d}"))
+        append_idempotent(quarantine, paths["quarantine"], app_id, batch_id)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--storage-root", default="data/lakehouse-local")
+    parser.add_argument("--storage-root", default=DEFAULT_STORAGE_ROOT, help=STORAGE_ROOT_HELP)
     parser.add_argument("--checkpoint", default=None)
     parser.add_argument("--trigger", default="10 seconds")
     parser.add_argument("--shuffle-partitions", type=int, default=8)
+    parser.add_argument(
+        "--available-now",
+        action="store_true",
+        help="Process the Bronze rows available at start, then stop (tests and experiments)",
+    )
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
     paths = default_paths(args.storage_root)
-    checkpoint = args.checkpoint or str(paths["checkpoints"] / "s2")
-    spark = SparkSession.builder.appName("agristream-s2-bronze-to-silver").getOrCreate()
-    spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
+    checkpoint = args.checkpoint or join_path(paths["checkpoints"], "s2")
+    quarantine_checkpoint = checkpoint + "-quarantine"
     if args.shuffle_partitions <= 0:
         raise ValueError("--shuffle-partitions must be greater than 0")
+    spark = create_spark("agristream-s2-bronze-to-silver")
     spark.conf.set("spark.sql.shuffle.partitions", str(args.shuffle_partitions))
-    if not paths["bronze"].exists():
-        raise FileNotFoundError("Bronze dataset does not exist; start S1 and wait for its first micro-batch")
-    bronze_schema = spark.read.parquet(str(paths["bronze"])).schema
-    bronze = spark.readStream.schema(bronze_schema).format("parquet").load(str(paths["bronze"]))
+    if not is_delta_table(spark, paths["bronze"]):
+        raise FileNotFoundError("Bronze Delta table does not exist; start S1 and wait for its first micro-batch")
+    bronze = spark.readStream.format("delta").load(paths["bronze"])
     prepared = prepare_silver(bronze)
     # Invalid timestamps must be quarantined before event-time watermarking.
     quarantine = prepared.where(col("structural_error").isNotNull())
     valid = prepared.where(col("structural_error").isNull()).withWatermark("event_time", "2 hours").dropDuplicates(["dedup_key"])
-    quarantine_query = quarantine.writeStream.foreachBatch(
-        lambda batch, batch_id: write_quarantine(batch, batch_id, paths)
-    ).option("checkpointLocation", checkpoint + "-quarantine").trigger(processingTime=args.trigger).start()
-    valid_query = valid.writeStream.foreachBatch(
-        lambda batch, batch_id: write_batch(batch, batch_id, paths)
-    ).option("checkpointLocation", checkpoint).trigger(processingTime=args.trigger).start()
+    valid_app_id = f"agristream-s2-silver:{checkpoint}"
+    quarantine_app_id = f"agristream-s2-quarantine:{quarantine_checkpoint}"
+    quarantine_writer = quarantine.writeStream.foreachBatch(
+        lambda batch, batch_id: write_quarantine(batch, batch_id, paths, quarantine_app_id)
+    ).option("checkpointLocation", quarantine_checkpoint)
+    valid_writer = valid.writeStream.foreachBatch(
+        lambda batch, batch_id: write_batch(batch, batch_id, paths, valid_app_id)
+    ).option("checkpointLocation", checkpoint)
+    if args.available_now:
+        quarantine_query = quarantine_writer.trigger(availableNow=True).start()
+        valid_query = valid_writer.trigger(availableNow=True).start()
+        # Each query stops by itself once it has drained Bronze; wait for both.
+        valid_query.awaitTermination()
+        quarantine_query.awaitTermination()
+        return
+    quarantine_query = quarantine_writer.trigger(processingTime=args.trigger).start()
+    valid_query = valid_writer.trigger(processingTime=args.trigger).start()
     try:
         spark.streams.awaitAnyTermination()
     finally:

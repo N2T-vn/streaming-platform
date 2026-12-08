@@ -1,0 +1,73 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BucketLocation",
+      "Effect": "Allow",
+      "Action": "s3:GetBucketLocation",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME"
+    },
+    {
+      "Sid": "ListExperimentPrefixes",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "",
+            "exp-*",
+            "artifacts",
+            "artifacts/*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReadWriteExperimentPrefixes",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/exp-*"
+    },
+    {
+      "Sid": "ReadCodeArtifacts",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/artifacts/*"
+    },
+    {
+      "Sid": "MskCluster",
+      "Effect": "Allow",
+      "Action": [
+        "kafka-cluster:Connect",
+        "kafka-cluster:DescribeCluster"
+      ],
+      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:cluster/agristream-msk/*"
+    },
+    {
+      "Sid": "MskTopics",
+      "Effect": "Allow",
+      "Action": [
+        "kafka-cluster:DescribeTopic",
+        "kafka-cluster:CreateTopic",
+        "kafka-cluster:ReadData",
+        "kafka-cluster:WriteData"
+      ],
+      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:topic/agristream-msk/*"
+    },
+    {
+      "Sid": "MskConsumerGroups",
+      "Effect": "Allow",
+      "Action": [
+        "kafka-cluster:DescribeGroup",
+        "kafka-cluster:AlterGroup"
+      ],
+      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:group/agristream-msk/*"
+    }
+  ]
+}

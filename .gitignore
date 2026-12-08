@@ -4,6 +4,9 @@
 !.env.example
 *.pem
 *.key
+*.crt
+# Chứng chỉ IoT Core: để ngoài repo (mặc định ~/.agristream/certs)
+certs/
 
 # Dữ liệu (dataset lớn không commit; chỉ giữ file mẫu nhỏ trong data/sample/)
 data/*
@@ -55,3 +58,5 @@ build/
 .DS_Store
 
 Prompt.md
+# Thư mục file do ứng dụng Claude lưu ra, không thuộc dự án
+Claude outputs/

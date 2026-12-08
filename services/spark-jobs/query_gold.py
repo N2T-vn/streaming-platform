@@ -1,26 +1,24 @@
-"""Print local Gold rows for one explicitly selected tenant."""
+"""Print Gold rows for one explicitly selected tenant."""
 
 import argparse
 import json
 
-from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
-from common import default_paths
+from common import DEFAULT_STORAGE_ROOT, STORAGE_ROOT_HELP, create_spark, default_paths
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tenant", required=True)
-    parser.add_argument("--storage-root", default="data/lakehouse-local")
+    parser.add_argument("--storage-root", default=DEFAULT_STORAGE_ROOT, help=STORAGE_ROOT_HELP)
     parser.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
-    spark = SparkSession.builder.appName("agristream-query-gold").getOrCreate()
-    spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
+    spark = create_spark("agristream-query-gold")
     try:
-        rows = (spark.read.parquet(str(default_paths(args.storage_root)["gold"]))
+        rows = (spark.read.format("delta").load(default_paths(args.storage_root)["gold"])
                 .where(col("tenant_id") == args.tenant)
                 .orderBy("window_start", "block_id")
                 .limit(args.limit).toJSON().collect())

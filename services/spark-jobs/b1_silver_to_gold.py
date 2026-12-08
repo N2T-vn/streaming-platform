@@ -8,16 +8,15 @@ from __future__ import annotations
 
 import argparse
 
-from pyspark.sql import SparkSession
 from pyspark.sql.functions import avg, col, count, countDistinct, lit, max as spark_max, min as spark_min, sum as spark_sum, window, when
 
 from agronomy import add_crop_context, build_alerts, finalize_gold
-from common import default_paths, topic_path_name
+from common import DEFAULT_STORAGE_ROOT, STORAGE_ROOT_HELP, create_spark, default_paths, is_delta_table, join_path, topic_path_name
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--storage-root", default="data/lakehouse-local")
+    parser.add_argument("--storage-root", default=DEFAULT_STORAGE_ROOT, help=STORAGE_ROOT_HELP)
     return parser
 
 
@@ -55,21 +54,24 @@ def build_gold(soil, weather):
 def main() -> None:
     args = build_parser().parse_args()
     paths = default_paths(args.storage_root)
-    spark = SparkSession.builder.appName("agristream-b1-silver-to-hourly-gold").getOrCreate()
-    spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
-    soil_path = paths["silver"] / topic_path_name("soil-readings")
-    weather_path = paths["silver"] / topic_path_name("weather-readings")
-    if not soil_path.exists() or not weather_path.exists():
-        raise FileNotFoundError("Both Silver soil and weather datasets are required; run S1 and S2 first")
+    spark = create_spark("agristream-b1-silver-to-hourly-gold")
+    soil_path = join_path(paths["silver"], topic_path_name("soil-readings"))
+    weather_path = join_path(paths["silver"], topic_path_name("weather-readings"))
+    if not is_delta_table(spark, soil_path) or not is_delta_table(spark, weather_path):
+        raise FileNotFoundError("Both Silver soil and weather Delta tables are required; run S1 and S2 first")
 
-    soil = spark.read.option("recursiveFileLookup", "true").parquet(str(soil_path))
-    weather = spark.read.option("recursiveFileLookup", "true").parquet(str(weather_path))
+    soil = spark.read.format("delta").load(soil_path)
+    weather = spark.read.format("delta").load(weather_path)
     gold = build_gold(soil, weather)
     enriched = add_crop_context(gold).cache()
-    finalize_gold(enriched, gold.columns).write.mode("overwrite").parquet(str(paths["gold"]))
+    # Overwrite keeps reruns deterministic: each run replaces the whole Gold
+    # table in one Delta commit, and an empty result still replaces old alerts.
+    (
+        finalize_gold(enriched, gold.columns).write.format("delta")
+        .mode("overwrite").option("overwriteSchema", "true").save(paths["gold"])
+    )
     alerts = build_alerts(enriched)
-    # Overwrite keeps reruns deterministic; an empty result still replaces old alerts.
-    alerts.write.mode("overwrite").parquet(str(paths["gold_alerts"]))
+    alerts.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(paths["gold_alerts"])
     print(f"B1 wrote Gold metrics and {alerts.count()} agronomic alerts")
     spark.stop()
 

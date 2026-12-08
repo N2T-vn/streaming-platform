@@ -24,20 +24,18 @@ Host producer dùng `127.0.0.1:9092`; container dùng `kafka:29092`. Kafka UI �
 
 ## Smoke test cho collaborator
 
-Quy trình dưới đây kiểm tra cả chuỗi **Generator → Kafka → Spark S1 → Bronze → Spark S2 → Silver → B1 → Gold** mà không dùng output mặc định. `data/lakehouse-local-smoke/` nằm trong nhóm generated data bị `.gitignore` loại khỏi Git.
+Quy trình dưới đây kiểm tra cả chuỗi **Generator → Kafka → Spark S1 → Bronze → Spark S2 → Silver → B1 → Gold** mà không dùng output mặc định. `data/lakehouse-delta-smoke/` nằm trong nhóm generated data bị `.gitignore` loại khỏi Git.
 
 ### Terminal 1 — khởi động S1
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/spark-ivy `
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 `
+  /opt/spark/bin/spark-submit `
   services/spark-jobs/s1_kafka_to_bronze.py `
   --bootstrap-server kafka:29092 `
-  --storage-root data/lakehouse-local-smoke `
+  --storage-root data/lakehouse-delta-smoke `
   --starting-offsets earliest `
-  --trigger "5 seconds" `
-  --shuffle-partitions 8
+  --trigger "5 seconds"
 ```
 
 ### Terminal 2 — generate và publish Kafka events
@@ -74,7 +72,7 @@ Sau khi thấy message Kafka, chạy S2 ở terminal khác:
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit `
   services/spark-jobs/s2_bronze_to_silver.py `
-  --storage-root data/lakehouse-local-smoke `
+  --storage-root data/lakehouse-delta-smoke `
   --trigger "5 seconds"
 ```
 
@@ -82,10 +80,10 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  sh -lc "find data/lakehouse-local-smoke/bronze -type f"
+  sh -lc "find data/lakehouse-delta-smoke/bronze -type f"
 
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  sh -lc "find data/lakehouse-local-smoke/silver -type f"
+  sh -lc "find data/lakehouse-delta-smoke/silver -type f"
 ```
 
 ### Terminal 4 — chạy B1 tạo Gold
@@ -96,16 +94,16 @@ Dừng S1/S2 bằng `Ctrl+C` sau khi dữ liệu đã được xử lý, rồi c
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit `
   services/spark-jobs/b1_silver_to_gold.py `
-  --storage-root data/lakehouse-local-smoke
+  --storage-root data/lakehouse-delta-smoke
 ```
 
 Kiểm tra Gold và trạng thái Git:
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  sh -lc "find data/lakehouse-local-smoke/gold -type f"
+  sh -lc "find data/lakehouse-delta-smoke/gold -type f"
 
-git check-ignore -v data/lakehouse-local-smoke
+git check-ignore -v data/lakehouse-delta-smoke
 git status --short
 ```
 
@@ -122,19 +120,18 @@ Generator mặc định sinh ba input topics. `--mode replay --data-dir data/sam
 
 ## Spark S1/S2/B1
 
-Chạy S1 và S2 ở hai terminal riêng. Kafka connector được resolve bằng Maven/Ivy:
+Chạy S1 và S2 ở hai terminal riêng. Kafka connector, Delta Lake và S3A đã được tải sẵn khi build image (`services/spark-jobs/conf/spark-defaults.conf`); không thêm `--packages`, vì tham số đó thay thế danh sách package và làm mất Delta:
 
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
-  /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/spark-ivy `
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3 `
+  /opt/spark/bin/spark-submit `
   services/spark-jobs/s1_kafka_to_bronze.py `
-  --bootstrap-server kafka:29092 --storage-root data/lakehouse-local `
+  --bootstrap-server kafka:29092 --storage-root data/lakehouse-local-delta `
   --starting-offsets earliest
 
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/s2_bronze_to_silver.py `
-  --storage-root data/lakehouse-local
+  --storage-root data/lakehouse-local-delta
 ```
 
 Sau khi streaming đã xử lý hết sample, dừng query bằng `Ctrl+C` và chạy B1:
@@ -142,7 +139,7 @@ Sau khi streaming đã xử lý hết sample, dừng query bằng `Ctrl+C` và c
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env exec spark `
   /opt/spark/bin/spark-submit services/spark-jobs/b1_silver_to_gold.py `
-  --storage-root data/lakehouse-local
+  --storage-root data/lakehouse-local-delta
 ```
 
 B1 dùng batch read và deterministic overwrite Gold; không dùng `readStream`/`writeStream`.
@@ -156,11 +153,60 @@ docker compose -f infra/docker-compose.yml --env-file .env exec kafka `
   --property print.key=true --property print.timestamp=true
 ```
 
-Bronze/Silver/Gold là Parquet directories và có nhiều `part-*` files; không giả định một filename duy nhất. Checkpoints nằm dưới `data/lakehouse-local/checkpoints/`. Không xóa checkpoint/local data hoặc Kafka volume trong quy trình thông thường.
+Bronze, Silver, Quarantine và Gold là bảng Delta: mỗi thư mục có `_delta_log/` và nhiều file `part-*.parquet`. Luôn đọc bằng `format("delta")`; đọc thẳng file Parquet có thể ra cả dữ liệu đã bị thay thế. `tests/inspect_outputs.py` in số dòng, số file và dung lượng từng bảng. Checkpoints nằm dưới `data/lakehouse-local-delta/checkpoints/`. Không xóa checkpoint/local data hoặc Kafka volume trong quy trình thông thường.
 
-## S3 boundary
+## Chạy với lakehouse trên S3
 
-Local Parquet là development backend. S3 + Delta Lake, Terraform bucket/IAM, encryption và policy là target Phase 1; chỉ dùng khi đã cấu hình credentials an toàn và có test đọc/ghi/recovery. Không triển khai EC2, RDS, MSK, Glue, Athena hoặc dịch vụ AWS application khác trong Phase 1.
+Mọi job nhận `--storage-root` là thư mục local, `s3a://<bucket>/<prefix>`, hoặc chữ `s3`. Với `s3`, job ghép `s3a://$LAKEHOUSE_BUCKET/$LAKEHOUSE_PREFIX` từ `.env` (Compose truyền các biến này cùng `AWS_REGION` và access key vào container Spark). Trên EC2 để trống access key; S3A tự dùng instance role.
+
+Acceptance test seed 42 trên S3 (Kafka phải sạch, xem [testing.md](testing.md#xóa-toàn-bộ-message-kafka-và-tạo-lại-topics)). `--available-now` làm S1 và S2 xử lý hết dữ liệu đang có rồi tự dừng, nên các lệnh chạy lần lượt trong một terminal:
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env up -d --build kafka kafka-init kafka-ui spark
+
+# 1. Phát fixture seed 42 vào Kafka
+& ".venv\Scripts\python.exe" services/replayer/generator.py `
+  --bootstrap-server 127.0.0.1:9092 --ticks 4 --seed 42 `
+  --start-at 2026-01-10T08:00:00+07:00 --send-interval-seconds 1 --speed 100
+
+# 2. S1 -> Bronze, S2 -> Silver/Quarantine, B1 -> Gold
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/s1_kafka_to_bronze.py `
+  --bootstrap-server kafka:29092 --storage-root s3 --starting-offsets earliest --available-now
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/s2_bronze_to_silver.py --storage-root s3 --available-now
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/b1_silver_to_gold.py --storage-root s3
+
+# 3. Đối chiếu fixture và xem số file/dung lượng
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root s3
+docker compose -f infra/docker-compose.yml --env-file .env exec spark `
+  /opt/spark/bin/spark-submit services/spark-jobs/tests/inspect_outputs.py --storage-root s3
+```
+
+Bỏ `--available-now` để S1/S2 chạy liên tục như streaming thật. Mỗi người dùng `LAKEHOUSE_PREFIX` riêng (`dev-<tên>`); policy `iam-policy-dev.json` chỉ cho ghi các prefix `dev/` và `dev-*`. Muốn chạy lại từ đầu thì đổi sang prefix mới (ví dụ `dev-<tên>-2`), không xóa checkpoint mà giữ bảng.
+
+## Chạy với Amazon MSK trên EC2
+
+Ở giai đoạn có MSK, Spark và Generator chạy trên EC2 trong cùng VPC với MSK, xác thực IAM bằng instance role. Kafka container local không được khởi động (`spark` không phụ thuộc `kafka`).
+
+```bash
+# .env trên EC2 (không đặt AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY):
+#   LAKEHOUSE_BUCKET=..., LAKEHOUSE_PREFIX=exp-msk-01
+#   MSK_BOOTSTRAP_SERVERS=b-1.xxx.kafka.ap-southeast-1.amazonaws.com:9098,b-2...:9098
+#   KAFKA_AUTH=iam
+dc() { docker compose -f infra/docker-compose.yml --env-file .env "$@"; }
+dc up -d --build spark
+dc run --rm generator --create-topics --topics-only
+dc run --rm generator --ticks 4 --seed 42 --start-at 2026-01-10T08:00:00+07:00 --send-interval-seconds 1 --speed 1
+dc exec spark /opt/spark/bin/spark-submit services/spark-jobs/s1_kafka_to_bronze.py --storage-root s3 --starting-offsets earliest --available-now
+dc exec spark /opt/spark/bin/spark-submit services/spark-jobs/s2_bronze_to_silver.py --storage-root s3 --available-now
+dc exec spark /opt/spark/bin/spark-submit services/spark-jobs/b1_silver_to_gold.py --storage-root s3
+dc exec spark /opt/spark/bin/spark-submit services/spark-jobs/tests/check_baseline.py --storage-root s3
+```
+
+S1 lấy `KAFKA_BOOTSTRAP_SERVERS` và `KAFKA_AUTH` từ môi trường (Compose ghép từ `MSK_BOOTSTRAP_SERVERS`, `KAFKA_AUTH`); có thể ghi đè bằng `--bootstrap-server`, `--kafka-auth`. Thư viện `aws-msk-iam-auth` nằm trong `conf/spark-defaults.conf`. Mỗi lần tạo cluster MSK mới, offset cũ không còn giá trị: dùng `LAKEHOUSE_PREFIX` mới để checkpoint S1 bắt đầu lại.
 
 ## CI và workflow
 
@@ -170,6 +216,8 @@ Mỗi thay đổi contract cần cập nhật JSON Schema/fixtures/docs cùng PR
 
 - Compose báo biến rỗng: thêm `--env-file .env` vào mọi lệnh Compose.
 - `spark-submit` không tìm thấy: dùng `/opt/spark/bin/spark-submit`.
-- Ivy không ghi được: dùng `--conf spark.jars.ivy=/tmp/spark-ivy` và rebuild Spark image.
+- Lỗi thiếu class Delta/S3A (`DeltaSparkSessionExtension`, `S3AFileSystem`): rebuild image (`up -d --build spark`) và bỏ `--packages` khỏi lệnh `spark-submit`.
+- S3 báo `AccessDenied`: kiểm tra `LAKEHOUSE_PREFIX` bắt đầu bằng `dev-` và chạy `make check-s3`.
+- Root cũ dạng Parquet (`data/lakehouse-local`, `data/lakehouse-local-smoke`) không dùng chung được với Delta; root mặc định mới là `data/lakehouse-local-delta`, smoke test dùng `data/lakehouse-delta-smoke`.
 - Generator host không kết nối Kafka: dùng `127.0.0.1:9092`; từ container dùng `kafka:29092`.
 - Reprocess có checkpoint cũ: dùng checkpoint/storage root riêng cho test; không reset production/local data tùy tiện.

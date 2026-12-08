@@ -34,6 +34,18 @@ Quy tắc: `terraform plan` chạy trong CI (Stage 1) khi có code; `terraform a
 
 Các mục dưới đây mô tả cách làm **tạm thời** bằng script và AWS CLI.
 
+## File cấu hình cho giai đoạn 3–5 (dựng thủ công trên Console)
+
+Thay `agristream-lakehouse-CHANGE-ME`, `ACCOUNT_ID`, `KMS_KEY_ID` trước khi dán vào Console. Prefix S3: `dev-*` cho máy local, `exp-*` cho các lần chạy trên EC2, `artifacts/` chứa gói code đưa lên EC2.
+
+| File | Dùng cho |
+| --- | --- |
+| `iam-policy-dev.json` | Group `agristream-developers`: đọc/ghi `dev*`, đọc kết quả `exp-*` (dashboard), tải gói code lên `artifacts/` |
+| `iam-policy-spark-ec2.json` | Role `agristream-spark-ec2` (kèm `AmazonSSMManagedInstanceCore`): đọc/ghi `exp-*`, đọc `artifacts/`, IAM auth với MSK cluster `agristream-msk` |
+| `iam-policy-iot-kafka.json` + `iot-trust-policy.json` | Role `agristream-iot-kafka` do IoT Core dùng: ENI cho VPC destination, đọc secret `AmazonMSK_iot` |
+| `msk-cluster-config.properties` | MSK cluster configuration `agristream-msk-config` |
+| `ec2-user-data.sh` | User data của EC2 Spark: Docker, Compose, Buildx |
+
 ## 1. Bucket (làm một lần)
 
 ```bash
