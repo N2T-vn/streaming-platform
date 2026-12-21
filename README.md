@@ -5,10 +5,14 @@
 ## Kiến trúc mục tiêu
 
 ```text
-Generator (gateway theo farm) ─MQTT─► AWS IoT Core ─► Amazon MSK ─► Spark trên EC2
-    S1 Streaming → Bronze → S2 Streaming → Silver → B1 Batch → Gold   (Delta Lake trên Amazon S3)
-    Gold → query CLI (tenant-scoped); Bronze/Silver/Gold → streaming dashboard (nội bộ)
+Generator (gateway theo farm) ─MQTT─► AWS IoT Core ─► Amazon MSK ─┬─► Spark trên EC2 (consumer 1)
+                                                                  │     S1 Streaming → Bronze → S2 Streaming → Silver → B1 Batch → Gold → B2 → region_daily
+                                                                  │     (Delta Lake trên Amazon S3)
+                                                                  └─► Web backend (consumer 2) ─SSE─► dashboard: số đo trực tiếp
+    Gold → query CLI (tenant-scoped); Bronze/Silver/Gold → dashboard (phân tích, chất lượng, Thông tin chung)
 ```
+
+Kafka có hai consumer group độc lập: **S1** (ghi Bronze lên S3, offset trong checkpoint) và **web backend** (đẩy số đo mới xuống trình duyệt, không commit offset). S3 không đọc Kafka trực tiếp; S1 là thành phần đưa dữ liệu từ Kafka vào lakehouse. Lớp broker có thể là Amazon MSK hoặc Apache Kafka tự vận hành trên EC2 (baseline); Amazon Kinesis Data Streams được cân nhắc như phương án thay thế (xem [architecture.md](docs/architecture.md#8-phương-án-broker)).
 
 Chế độ local (Kafka Docker + Spark Docker) dùng cho phát triển, CI và baseline thí nghiệm. Chi tiết: [docs/architecture.md](docs/architecture.md); phạm vi và tiêu chí nghiệm thu: [docs/scope.md](docs/scope.md).
 
@@ -17,14 +21,17 @@ Chế độ local (Kafka Docker + Spark Docker) dùng cho phát triển, CI và 
 | Thành phần | Trạng thái |
 |---|---|
 | Kafka KRaft, topic init, Kafka UI (local) | Implemented |
-| Generator/Replayer (ghi Kafka) | Implemented; chế độ MQTT chưa có |
-| Spark S1/S2/B1, query Gold theo tenant | Implemented, Delta Lake local hoặc S3 (`--storage-root s3`); chưa chạy acceptance trên S3 |
+| Generator/Replayer: ghi Kafka (local) hoặc MQTT tới IoT Core với chứng chỉ theo farm (`--sink mqtt`); kịch bản ground truth | Implemented |
+| Spark S1/S2/B1, query Gold theo tenant | Implemented, Delta Lake local hoặc S3 (`--storage-root s3`); chạy liên tục bằng `docker compose --profile pipeline` |
 | JSON Schemas và reference data | Implemented |
 | Phân tích cây mè: `crop_stage`, cảnh báo, kịch bản ground truth (P0-13) | Implemented (Gold Delta); có regression test |
 | AI agent (P0-14) | Chỉ nghiên cứu, không triển khai nguyên mẫu — [docs/research/04-ai-agent.md](docs/research/04-ai-agent.md), [ADR-0007](docs/adr/0007-ai-agent-research-only.md) |
-| AWS: IoT Core, MSK, EC2 | Planned — pilot thủ công trên Console, sau đó Terraform |
-| Streaming dashboard (`services/stream-dashboard`): chọn Farm 1 / Farm 2, hiển thị bằng số liệu, đọc Bronze/Silver/Gold Delta, tự làm mới | Implemented — [hướng dẫn](services/stream-dashboard/README.md) |
-| `services/backend`, `services/dashboard` | Demo cũ, chỉ để tham khảo ([ADR-0006](docs/adr/0006-reduce-application-layer.md)) |
+| AWS: IoT Core → MSK → Spark trên EC2 → S3 | Đã dựng thủ công trên Console (pilot) |
+| Terraform hai kiến trúc (IoT Core → Kafka trên EC2, IoT Core → MSK), hai gói CloudShell và bộ đo `cloudbench` ([docs/cloud-experiments.md](docs/cloud-experiments.md)) | Implemented, đã kiểm thử offline; chưa apply trên tài khoản |
+| Thí nghiệm trên AWS: tải, độ trễ, chất lượng dữ liệu, bảo mật, sự cố S1/broker, chi phí theo giờ | Bộ đo sẵn sàng; chưa chạy |
+| Dashboard web (`services/web-api` + `services/dashboard/public`): luồng trực tiếp từ Kafka qua SSE, Gold/cảnh báo/độ trễ/chất lượng từ lakehouse; thay dashboard Streamlit ([ADR-0008](docs/adr/0008-web-dashboard-streaming.md)) | Implemented — [hướng dẫn](services/web-api/README.md) |
+| Trang "Thông tin chung": job Spark B2 ghi `gold/region_daily` (ngưỡng tối thiểu số trang trại, làm tròn), dashboard đọc bảng này | Implemented |
+| `services/stream-dashboard` (Streamlit), `services/backend` (SQLite) | Đã thay bằng dashboard web, giữ để tham khảo |
 
 ## Bắt đầu nhanh
 
@@ -65,7 +72,6 @@ Machine-readable contracts vẫn được giữ tại [schemas/](schemas/) và [
 | Kafka từ host | `127.0.0.1:9092` |
 | Kafka từ container | `kafka:29092` |
 | Kafka UI | `http://localhost:8081` |
-| Streaming dashboard | `http://localhost:8501` |
-| Dashboard demo cũ | `http://127.0.0.1:8000/` |
+| Dashboard web | `http://localhost:8000` |
 
 Không commit `.env`, credentials, generated data, checkpoints hoặc local volumes. Không deploy AWS resources từ bước local quick start.

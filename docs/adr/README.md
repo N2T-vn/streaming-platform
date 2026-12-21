@@ -11,6 +11,7 @@ ADR ghi lại các quyết định kiến trúc quan trọng: bối cảnh, lự
 | [0005](0005-cloud-streaming-iot-core-msk.md) | AWS IoT Core và Amazon MSK cho tầng truyền dẫn | Accepted | 2026-11-30 |
 | [0006](0006-reduce-application-layer.md) | Giản lược lớp ứng dụng, bỏ PostgreSQL và website khỏi P0 | Accepted | 2026-11-30 |
 | [0007](0007-ai-agent-research-only.md) | AI agent dừng ở mức nghiên cứu trong đồ án chuyên ngành | Accepted | 2026-12-08 |
+| [0008](0008-web-dashboard-streaming.md) | Dashboard web có luồng trực tiếp từ Kafka, thay cho Streamlit | Accepted | 2026-12-12 |
 
 ## Mẫu
 

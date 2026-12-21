@@ -37,4 +37,4 @@ Quy tắc chung:
 
 ## 4. Tham khảo: API web (không thuộc Phase 1)
 
-[api/openapi.yaml](api/openapi.yaml) và [api/websocket.md](api/websocket.md) mô tả backend REST/WebSocket của thiết kế trước (dashboard, đăng nhập, PostgreSQL). Các file này được giữ để tham khảo và vẫn được kiểm tra cú pháp trong CI, nhưng **không thuộc phạm vi nghiệm thu**. Nếu P1 cần viewer read-only, chỉ triển khai tập con đọc Gold.
+Dashboard web đang dùng ([services/web-api](../services/web-api/README.md)) có API riêng: REST `/api/farms`, `/api/farms/{id}/live|analytics|pipeline`, `/api/region` và luồng Server-Sent Events `/api/stream`. [api/openapi.yaml](api/openapi.yaml) và [api/websocket.md](api/websocket.md) mô tả backend REST/WebSocket của thiết kế trước (dashboard, đăng nhập, PostgreSQL). Các file này được giữ để tham khảo và vẫn được kiểm tra cú pháp trong CI, nhưng **không thuộc phạm vi nghiệm thu**. Nếu P1 cần viewer read-only, chỉ triển khai tập con đọc Gold.

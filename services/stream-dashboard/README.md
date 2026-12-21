@@ -1,5 +1,7 @@
 # Streaming dashboard
 
+> **Đã được thay bằng dashboard web** ([services/web-api](../web-api/README.md), [ADR-0008](../../docs/adr/0008-web-dashboard-streaming.md)). Service `stream-dashboard` đã bỏ khỏi `infra/docker-compose.yml`; code giữ lại để tham khảo.
+
 Dashboard vận hành cho nhóm nghiên cứu. Chọn **Farm 1** (HTX mè Tháp Mười, `DT-TMU-01`) hoặc **Farm 2** (Tổ hợp tác mè Cao Lãnh, `DT-CLA-02`) ở đầu trang; mọi số liệu bên dưới là của trang trại đang chọn. Dashboard đọc trực tiếp các bảng Delta trên S3 (hoặc local), hiển thị bằng thẻ số liệu (không dùng biểu đồ) và tự làm mới vài giây một lần, nên các con số đổi theo từng micro-batch khi pipeline đang chạy.
 
 Đây là viewer chỉ đọc (P1 trong [scope](../../docs/scope.md#5-p1--chỉ-làm-sau-khi-p0-ổn-định)), không phải giao diện cho chủ trang trại. Bộ chọn trang trại chỉ là bộ lọc hiển thị, **không phải cơ chế phân quyền tenant**. Không mở dashboard ra Internet: chạy trên máy local, hoặc trên EC2 và truy cập qua Session Manager port forwarding.

@@ -79,7 +79,7 @@ Synthetic Generator / Replayer
 **Không bắt buộc** xây dựng website hoàn chỉnh, tự đăng ký, quản lý nông trại qua UI, realtime WebSocket, chatbot web, màn hình quản trị, hay alert workflow (gửi thông báo). Kết quả phân tích và khả năng cách ly tenant có thể chứng minh qua:
 
 - **CLI hoặc notebook** đọc Gold bằng Spark/DuckDB hoặc query tool có kiểm soát;
-- **Dashboard vận hành chỉ đọc** cho nhóm nghiên cứu ([services/stream-dashboard](../services/stream-dashboard/README.md)), xem từng trang trại mẫu bằng bộ chọn (không phải cơ chế phân quyền tenant), không mở ra Internet;
+- **Dashboard vận hành chỉ đọc** cho nhóm nghiên cứu ([services/web-api](../services/web-api/README.md), [ADR-0008](adr/0008-web-dashboard-streaming.md)): luồng trực tiếp từ Kafka, phân tích từ lakehouse, trang "Thông tin chung"; bộ chọn trang trại không phải cơ chế phân quyền tenant, không mở ra Internet;
 - Báo cáo/tệp JSON minh họa kết quả từ các tenant riêng biệt;
 - Tối đa **một trang web đơn giản chỉ đọc** (P1) nếu cần demo trực quan.
 

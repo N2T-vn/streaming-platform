@@ -60,3 +60,13 @@ build/
 Prompt.md
 # Thư mục file do ứng dụng Claude lưu ra, không thuộc dự án
 Claude outputs/
+# Code packages uploaded to s3://<bucket>/artifacts/ (docs: stage 3, step 0.3)
+agristream-*.tar.gz
+
+# Terraform plan files and gateway certificates made in CloudShell
+tfplan
+agristream-certs*/
+
+# CloudShell bundles and downloaded experiment archives (raw results/ stay in git)
+build/
+results-*.zip

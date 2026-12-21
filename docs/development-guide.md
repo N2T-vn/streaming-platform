@@ -187,6 +187,38 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 Bỏ `--available-now` để S1/S2 chạy liên tục như streaming thật. Mỗi người dùng `LAKEHOUSE_PREFIX` riêng (`dev-<tên>`); policy `iam-policy-dev.json` chỉ cho ghi các prefix `dev/` và `dev-*`. Muốn chạy lại từ đầu thì đổi sang prefix mới (ví dụ `dev-<tên>-2`), không xóa checkpoint mà giữ bảng.
 
+## Chạy pipeline streaming tự động (local Kafka, lakehouse trên S3)
+
+Profile `pipeline` của Compose chạy sẵn ba job: `s1-bronze` và `s2-silver` chạy liên tục, `b1-gold` tính lại Gold mỗi `GOLD_INTERVAL_SECONDS` giây (mặc định 60) trong một Spark session. Cả ba tự khởi động lại khi lỗi và đọc tiếp từ checkpoint. `s2-silver` tự chờ đến khi S1 tạo xong bảng Bronze; `b1-gold` tự chờ đến khi có Silver.
+
+`.env` cần: `MSK_BOOTSTRAP_SERVERS=` (để trống), `KAFKA_AUTH=none`, access key của user dev, `LAKEHOUSE_PREFIX` mới cho mỗi lần demo (ví dụ `dev-nttai-stream-01`), `PIPELINE_STORAGE_ROOT=s3`, `WEB_STORAGE_ROOT=s3`.
+
+```powershell
+function dc { docker compose -f infra/docker-compose.yml --env-file .env @args }
+
+# 1. Kafka trước, chờ kafka-init tạo topic xong (S1 không thấy topic tạo sau nó trong vài phút đầu)
+dc up -d kafka kafka-init kafka-ui
+dc wait kafka-init
+
+# 2. S1, S2, B1 và dashboard
+dc --profile pipeline --profile dashboard up -d --build
+dc ps
+dc logs -f s1-bronze          # Ctrl+C chỉ thoát xem log, job vẫn chạy
+
+# 3. Mở http://localhost:8000 (dashboard web, services/web-api), rồi phát dữ liệu (mỗi 5 giây một mốc đo 15 phút)
+& ".venv\Scripts\python.exe" services/replayer/generator.py `
+  --bootstrap-server 127.0.0.1:9092 --ticks 288 --seed 7 `
+  --event-interval-seconds 900 --send-interval-seconds 5 --speed 1
+
+# 4. Dừng (checkpoint giữ nguyên, bật lại sẽ chạy tiếp)
+dc --profile pipeline --profile dashboard stop
+dc stop kafka kafka-ui
+```
+
+Mỗi job là một Spark driver riêng, khoảng 1–1,5 GB RAM; cả stack cần khoảng 5–6 GB cho Docker. Máy 8 GB thì đặt `SPARK_DRIVER_MEMORY=768m`. Không để pipeline chạy qua đêm khi ghi lên S3: mỗi micro-batch 10 giây là vài file nhỏ và vài chục request S3.
+
+Trên EC2 với MSK, chạy đúng ba job mà không bật Kafka local: `dc --profile pipeline up -d --build s1-bronze s2-silver b1-gold`.
+
 ## Chạy với Amazon MSK trên EC2
 
 Ở giai đoạn có MSK, Spark và Generator chạy trên EC2 trong cùng VPC với MSK, xác thực IAM bằng instance role. Kafka container local không được khởi động (`spark` không phụ thuộc `kafka`).

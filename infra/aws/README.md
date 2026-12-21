@@ -2,33 +2,19 @@
 
 > Phụ trách: Cloud/DevOps. Kiến trúc: [docs/architecture.md](../../docs/architecture.md). Hướng dẫn phát triển và S3 boundary: [docs/development-guide.md](../../docs/development-guide.md).
 >
-> Cập nhật 2026-11-20: Phase 1 quản lý hạ tầng AWS bằng **Terraform** (mục 0, Planned). Script `bootstrap-s3.sh` và các file IAM JSON hiện có là giải pháp tạm; chúng được giữ nguyên để tham chiếu và sẽ được thay bằng Terraform. **Không chạy cả hai cách trên cùng một bucket.**
+> Cập nhật 2026-12-13: hạ tầng của luồng cloud (VPC, IoT Core, MSK hoặc Kafka trên EC2, EC2 Spark, IAM) được mã hóa bằng **Terraform** trong [terraform/](terraform/README.md): hai root `kafka-ec2` và `msk`, đóng thành hai gói zip, chạy từ AWS CloudShell cùng bộ đo `cloudbench` ([docs/cloud-experiments.md](../../docs/cloud-experiments.md)). Bucket lakehouse, IAM user của thành viên và role CI vẫn làm theo các mục bên dưới.
 
-## 0. Tổ chức Terraform dự kiến (Planned – chưa có code)
+## 0. Terraform
 
-```
-infra/aws/terraform/
-├── bootstrap/            # chạy một lần: bucket chứa Terraform state (khóa state bằng S3 lockfile, Terraform ≥ 1.10, không cần DynamoDB)
-├── modules/
-│   ├── lakehouse-bucket/ # bucket, block public access, SSE-S3, lifecycle ci/
-│   ├── iam-dev/          # IAM user/group cho dev, policy theo prefix dev*
-│   ├── iam-ci/           # OIDC provider + role cho GitHub Actions, policy prefix ci/
-│   ├── budget/           # AWS Budgets 20 USD/tháng
-│   └── ec2-demo/         # (tùy chọn) EC2 + instance role + security group
-└── envs/
-    └── phase1/           # main.tf ghép các module, backend S3 cho state
-```
+| Thư mục / biến | Nội dung |
+| --- | --- |
+| [terraform/kafka-ec2](terraform/README.md), [terraform/msk](terraform/README.md) | Hai root độc lập: IoT Core → Apache Kafka trên EC2 (listener SASL_SSL do user data cấu hình), và IoT Core → Amazon MSK |
+| `terraform/modules/` | `network`, `gateway-iot`, `spark-ec2` dùng chung |
+| `terraform/scripts/` | Cài Terraform 1.9.8 vào `~/bin`, tạo CSR cho gateway, user data của hai EC2 |
+| State | Local, trong thư mục root dưới `~` của CloudShell; plugin ở `/tmp` (`TF_DATA_DIR`) |
+| Gói chạy | `python tools/build_bundles.py` → `build/agristream-kafka-ec2.zip`, `build/agristream-msk.zip` |
 
-| Tài nguyên AWS | Bắt buộc Phase 1 | Ghi chú |
-| --- | --- | --- |
-| S3 bucket lakehouse | Có | `agristream-lakehouse-<suffix>`, `ap-southeast-1` |
-| S3 bucket cho Terraform state | Có | Tách riêng khỏi bucket lakehouse; bật versioning; `use_lockfile = true` |
-| IAM cho dev | Có | Quyền theo prefix `dev*` |
-| IAM OIDC role cho CI | Có | Quyền theo prefix `ci/` |
-| AWS Budgets | Có | Cảnh báo email |
-| EC2 demo, instance role, security group | Tùy chọn | Cuối Phase 1 |
-
-Quy tắc: `terraform plan` chạy trong CI (Stage 1) khi có code; `terraform apply` chỉ chạy tay bởi Cloud/DevOps; file state không bao giờ commit.
+Quy tắc: `terraform apply` chỉ chạy tay; không commit `terraform.tfvars`, state hay chứng chỉ; `terraform destroy` sau mỗi buổi thí nghiệm. Các file JSON và script trong thư mục này là bản dựng tay ban đầu, giữ để tham chiếu; không dùng song song với Terraform cho cùng tài nguyên.
 
 ---
 
@@ -68,7 +54,11 @@ Không dùng tài khoản root hoặc quyền quản trị để chạy hệ th�
 2. Tạo IAM role với trust policy `github-oidc-trust.json` (thay `ACCOUNT_ID`, `GITHUB_OWNER`, `GITHUB_REPO`) và permission policy `iam-policy-ci.json`.
 3. Thêm biến repository `AWS_CI_ROLE_ARN` và `LAKEHOUSE_BUCKET` trong GitHub (Settings → Secrets and variables → Actions → Variables). Job kiểm thử S3 trong CI chỉ chạy khi có hai biến này.
 
-## 4. Kiểm soát chi phí
+## 4. Dashboard web trên EC2
+
+Dashboard ([services/web-api](../../services/web-api/README.md)) chạy cùng EC2 Spark: `docker compose ... --profile dashboard up -d --build web`. Instance role `agristream-spark-ec2` đã có quyền đọc MSK (Connect, DescribeTopic, ReadData, DescribeGroup, AlterGroup) và đọc `exp-*` trên S3, và security group của EC2 đã được `sg-msk` cho vào cổng 9098, nên không cần cấp thêm. Không mở cổng 8000 trong security group; truy cập bằng Session Manager port forwarding (`portNumber=8000`).
+
+## 5. Kiểm soát chi phí
 
 - AWS Budgets: tạo budget chi phí hằng tháng 20 USD, cảnh báo email ở 50% và 100%.
 - Tắt stack bằng `make down` khi không làm việc.

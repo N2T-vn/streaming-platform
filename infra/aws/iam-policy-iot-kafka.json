@@ -23,13 +23,13 @@
         "secretsmanager:GetSecretValue",
         "secretsmanager:DescribeSecret"
       ],
-      "Resource": "arn:aws:secretsmanager:ap-southeast-1:ACCOUNT_ID:secret:AmazonMSK_iot-*"
+      "Resource": "arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:AmazonMSK_iot-*"
     },
     {
       "Sid": "DecryptMskScramSecret",
       "Effect": "Allow",
       "Action": "kms:Decrypt",
-      "Resource": "arn:aws:kms:ap-southeast-1:ACCOUNT_ID:key/KMS_KEY_ID"
+      "Resource": "arn:aws:kms:ap-southeast-1:123456789012:key/57161042-55ac-4281-9859-220f4f878227"
     }
   ]
 }

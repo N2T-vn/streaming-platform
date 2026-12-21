@@ -3,6 +3,33 @@
 # Chạy từ thư mục gốc repo: make up
 # Các port chỉ mở trên BIND_IP (mặc định 127.0.0.1) để máy khác trong cùng mạng không truy cập được.
 
+# Shared definition of every Spark container (interactive shell and pipeline jobs).
+x-spark-job: &spark-job
+  build:
+    context: ../services/spark-jobs
+    dockerfile: Dockerfile
+  image: agristream/spark-jobs:local
+  working_dir: /opt/project
+  environment:
+    PYTHONPATH: /opt/project/services/spark-jobs
+    # Local default: the Kafka container. On EC2 set MSK_BOOTSTRAP_SERVERS (IAM, port 9098) and KAFKA_AUTH=iam in .env.
+    KAFKA_BOOTSTRAP_SERVERS: ${MSK_BOOTSTRAP_SERVERS:-kafka:29092}
+    KAFKA_AUTH: ${KAFKA_AUTH:-none}
+    SPARK_CONF_DIR: /opt/project/services/spark-jobs/conf
+    # S3 lakehouse (--storage-root s3). Empty keys are fine on EC2, where the
+    # instance role supplies credentials.
+    AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-}
+    LAKEHOUSE_PREFIX: ${LAKEHOUSE_PREFIX:-}
+  volumes:
+    - ../services/spark-jobs:/opt/project/services/spark-jobs
+    - ../data:/opt/project/data
+    - ../tests/expected:/opt/project/tests/expected:ro
+    # test_agronomy.py imports the generator to build the ground-truth scenario.
+    - ../services/replayer:/opt/project/services/replayer:ro
+
 services:
   # ---------------------------------------------------------------------------
   # Kafka (KRaft, 1 node đóng cả vai broker và controller)
@@ -69,31 +96,62 @@ services:
 
   # No depends_on Kafka: on EC2 Spark reads Amazon MSK and the local Kafka
   # container is not started. Locally, start kafka before running S1.
+  # Interactive container for ad-hoc spark-submit (tests, one-off jobs).
   spark:
-    build:
-      context: ../services/spark-jobs
-      dockerfile: Dockerfile
-    working_dir: /opt/project
-    environment:
-      PYTHONPATH: /opt/project/services/spark-jobs
-      # Local default: the Kafka container. On EC2 set MSK_BOOTSTRAP_SERVERS (IAM, port 9098) and KAFKA_AUTH=iam in .env.
-      KAFKA_BOOTSTRAP_SERVERS: ${MSK_BOOTSTRAP_SERVERS:-kafka:29092}
-      KAFKA_AUTH: ${KAFKA_AUTH:-none}
-      SPARK_CONF_DIR: /opt/project/services/spark-jobs/conf
-      # S3 lakehouse (--storage-root s3). Empty keys are fine on EC2, where the
-      # instance role supplies credentials.
-      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-      LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-}
-      LAKEHOUSE_PREFIX: ${LAKEHOUSE_PREFIX:-}
-    volumes:
-      - ../services/spark-jobs:/opt/project/services/spark-jobs
-      - ../data:/opt/project/data
-      - ../tests/expected:/opt/project/tests/expected:ro
-      # test_agronomy.py imports the generator to build the ground-truth scenario.
-      - ../services/replayer:/opt/project/services/replayer:ro
+    <<: *spark-job
     command: ["sleep", "infinity"]
+
+  # ---------------------------------------------------------------------------
+  # Streaming pipeline (profile "pipeline"): S1 and S2 run continuously and B1
+  # recomputes Gold on a fixed interval, so nothing has to be started by hand.
+  #   docker compose ... --profile pipeline up -d --build
+  # Each job restarts on failure; checkpoints let S1/S2 resume where they left off.
+  # Storage: PIPELINE_STORAGE_ROOT (default s3 = $LAKEHOUSE_BUCKET/$LAKEHOUSE_PREFIX).
+  # ---------------------------------------------------------------------------
+  s1-bronze:
+    <<: *spark-job
+    profiles: ["pipeline"]
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory=${SPARK_DRIVER_MEMORY:-1g}
+      - services/spark-jobs/s1_kafka_to_bronze.py
+      - --storage-root=${PIPELINE_STORAGE_ROOT:-s3}
+
+  s2-silver:
+    <<: *spark-job
+    profiles: ["pipeline"]
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory=${SPARK_DRIVER_MEMORY:-1g}
+      - services/spark-jobs/s2_bronze_to_silver.py
+      - --storage-root=${PIPELINE_STORAGE_ROOT:-s3}
+      - --wait-for-bronze=10
+
+  b1-gold:
+    <<: *spark-job
+    profiles: ["pipeline"]
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory=${SPARK_DRIVER_MEMORY:-1g}
+      - services/spark-jobs/b1_silver_to_gold.py
+      - --storage-root=${PIPELINE_STORAGE_ROOT:-s3}
+      - --every=${GOLD_INTERVAL_SECONDS:-60}
+
+  # B2: Gold -> gold/region_daily ("Thông tin chung"), disclosure rules applied before writing.
+  b2-region:
+    <<: *spark-job
+    profiles: ["pipeline"]
+    restart: unless-stopped
+    command:
+      - /opt/spark/bin/spark-submit
+      - --driver-memory=${SPARK_DRIVER_MEMORY:-1g}
+      - services/spark-jobs/b2_region_daily.py
+      - --storage-root=${PIPELINE_STORAGE_ROOT:-s3}
+      - --min-farms=${REGION_MIN_FARMS:-3}
+      - --every=${REGION_INTERVAL_SECONDS:-300}
 
   # Generator inside Docker, mainly on EC2 where Amazon MSK is reachable:
   # docker compose ... run --rm generator --ticks 4 --seed 42
@@ -109,18 +167,25 @@ services:
       TOPICS: ${TOPICS:-}
       TOPIC_RETENTION_MS: ${TOPIC_RETENTION_MS:-604800000}
 
-  # Read-only streaming dashboard (services/stream-dashboard). Started only when
-  # named: docker compose ... up -d --build stream-dashboard
-  stream-dashboard:
+  # Web dashboard (services/web-api + services/dashboard/public): FastAPI backend that
+  # consumes the input topics and pushes new readings to the browser (Server-Sent Events),
+  # and reads Gold/Silver/Bronze from the lakehouse for analytics. Started only when named:
+  #   docker compose ... --profile dashboard up -d --build web
+  # On EC2 it reaches Amazon MSK with the instance role (KAFKA_AUTH=iam); open it through
+  # Session Manager port forwarding, never a public port (no login yet).
+  web:
     build:
-      context: ../services/stream-dashboard
-      dockerfile: Dockerfile
+      context: ../services
+      dockerfile: web-api/Dockerfile
     profiles: ["dashboard"]
-    working_dir: /opt/app
+    restart: unless-stopped
     environment:
-      DASHBOARD_STORAGE_ROOT: ${DASHBOARD_STORAGE_ROOT:-s3}
-      DASHBOARD_REFRESH_SECONDS: ${DASHBOARD_REFRESH_SECONDS:-5}
-      DASHBOARD_FARMS: ${DASHBOARD_FARMS:-DT-TMU-01,DT-CLA-02}
+      WEB_STORAGE_ROOT: ${WEB_STORAGE_ROOT:-${DASHBOARD_STORAGE_ROOT:-s3}}
+      WEB_FARMS: ${WEB_FARMS:-${DASHBOARD_FARMS:-DT-TMU-01,DT-CLA-02}}
+      WEB_LIVE_WINDOW_SECONDS: ${WEB_LIVE_WINDOW_SECONDS:-1800}
+      WEB_KAFKA_ENABLED: ${WEB_KAFKA_ENABLED:-true}
+      KAFKA_BOOTSTRAP_SERVERS: ${MSK_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_AUTH: ${KAFKA_AUTH:-none}
       AWS_REGION: ${AWS_REGION:-ap-southeast-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
@@ -129,7 +194,7 @@ services:
     volumes:
       - ../data:/opt/app/data:ro
     ports:
-      - "${BIND_IP}:${DASHBOARD_STREAM_PORT:-8501}:8501"
+      - "${BIND_IP}:${WEB_PORT:-8000}:8000"
 
 volumes:
   kafka-data:

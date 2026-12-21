@@ -1,5 +1,7 @@
 # WebSocket – luồng thời gian thực
 
+> **Ghi chú 2026-12-12:** bản đã triển khai ([services/web-api](../../services/web-api/README.md), [ADR-0008](../adr/0008-web-dashboard-streaming.md)) dùng **Server-Sent Events** (`GET /api/stream`) và consume trực tiếp 3 topic đầu vào, chưa dùng `block-metrics`/`alerts` và chưa có token. Thiết kế dưới đây giữ làm mục tiêu khi dashboard phục vụ chủ trang trại.
+
 > **DRAFT – chưa triển khai.** Phụ trách: FullStack, review bởi Cloud/DevOps. Tổng quan API: [../interfaces.md](../interfaces.md).
 >
 > Bổ sung 2026-11-20: kết nối phải mang token (query `?token=` hoặc header trong lần bắt tay); server chỉ đẩy message thuộc khách hàng trong token, tham số `farm_id` chỉ lọc thêm trong phạm vi đó.

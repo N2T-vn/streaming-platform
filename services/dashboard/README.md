@@ -1,5 +1,7 @@
 # Dashboard thử nghiệm
 
+> **Frontend hiện tại của dashboard web**, do [services/web-api](../web-api/README.md) phục vụ (luồng trực tiếp qua SSE + phân tích từ lakehouse). Ghi chú bên dưới mô tả bản demo cũ với `services/backend` và `public/demo/`; bản demo đó không còn khớp với frontend này.
+
 > **Demo cũ, không thuộc phạm vi nghiệm thu Phase 1** ([ADR-0006](../../docs/adr/0006-reduce-application-layer.md)). Đọc dữ liệu demo tĩnh, không đọc Gold. Giữ lại để tham khảo cho viewer read-only (P1).
 
 Frontend dùng HTML, CSS và JavaScript thuần. Từ thư mục gốc của repo, chạy:

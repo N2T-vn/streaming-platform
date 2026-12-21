@@ -3,41 +3,142 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Giám sát vùng trồng mè</title>
+  <title>AgriStream · Giám sát vùng trồng mè</title>
   <link rel="stylesheet" href="styles.css">
   <script src="dashboard.js" defer></script>
 </head>
 <body>
   <header>
     <div class="shell masthead">
-      <div><p class="eyebrow">GIÁM SÁT VÙNG TRỒNG MÈ</p><h1 id="farm">Tổng quan trang trại</h1></div>
-      <p id="snapshot">Đang tải dữ liệu mô phỏng…</p>
+      <div>
+        <p class="eyebrow">AGRISTREAM · GIÁM SÁT VÙNG TRỒNG MÈ</p>
+        <h1 id="farm-name">Đang tải…</h1>
+        <p id="farm-meta" class="meta"></p>
+      </div>
+      <div class="masthead-side">
+        <div id="farm-picker" role="group" aria-label="Chọn trang trại"></div>
+        <p id="live-badge" class="badge idle" aria-live="polite"><span class="dot"></span><span id="live-text">Đang kết nối luồng…</span></p>
+      </div>
     </div>
   </header>
+
   <main class="shell">
-    <p id="error" role="alert" hidden></p>
-    <div id="dashboard" hidden>
-      <section aria-labelledby="overview-heading">
-        <h2 id="overview-heading">Tình trạng các ô</h2>
-        <dl id="summary"></dl>
-        <div id="plots" aria-label="Chọn ô trồng"></div>
-      </section>
-      <section class="panel" aria-labelledby="plot-title">
-        <div class="detail-heading">
-          <div><h2 id="plot-title" aria-live="polite"></h2><p id="source"></p></div>
-          <label>Chỉ số
-            <select id="metric">
-              <option value="moisture">Độ ẩm đất (%)</option>
-              <option value="temperature">Nhiệt độ đất (°C)</option>
-            </select>
-          </label>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div id="farm-view">
+    <section aria-labelledby="live-heading">
+      <div class="section-head">
+        <h2 id="live-heading">Dữ liệu trực tiếp</h2>
+        <p class="hint">Đẩy từ Kafka qua Server-Sent Events ngay khi bản tin tới; chưa qua bước kiểm định của S2.</p>
+      </div>
+      <dl id="live-stats" class="stats"></dl>
+
+      <div id="live-empty" class="empty" hidden>
+        <strong>Chưa có dữ liệu trực tiếp</strong>
+        <p id="live-empty-text">Pipeline chưa gửi dữ liệu nào trong khoảng thời gian gần đây. Khi Generator gửi qua MQTT → IoT Core → MSK, số đo sẽ hiện ở đây ngay lập tức, không cần tải lại trang.</p>
+      </div>
+
+      <div id="live-body">
+        <h3>Thời tiết tại trạm <span id="weather-station" class="muted"></span></h3>
+        <div id="weather" class="tiles"></div>
+        <p id="weather-caption" class="caption"></p>
+
+        <h3>Cảm biến đất theo ô</h3>
+        <div id="blocks" class="cards"></div>
+        <p id="blocks-missing" class="caption"></p>
+      </div>
+
+      <h3>Bản tin vừa tới</h3>
+      <ol id="feed" class="feed" aria-live="off"></ol>
+    </section>
+
+    <section aria-labelledby="gold-heading">
+      <div class="section-head">
+        <h2 id="gold-heading">Tổng hợp theo giờ (Gold)</h2>
+        <p id="gold-caption" class="hint"></p>
+      </div>
+      <dl id="gold-stats" class="stats"></dl>
+      <div class="panel">
+        <canvas id="gold-chart" role="img" aria-label="Độ ẩm đất trung bình theo giờ"></canvas>
+        <div id="gold-legend" class="legend"></div>
+      </div>
+      <div class="table-wrap"><table id="gold-table"></table></div>
+    </section>
+
+    <section class="two-col">
+      <div>
+        <div class="section-head"><h2>Cảnh báo nông học</h2></div>
+        <dl id="alert-stats" class="stats compact"></dl>
+        <ul id="alerts" class="rows"></ul>
+      </div>
+      <div>
+        <div class="section-head"><h2>Hoạt động canh tác gần nhất</h2></div>
+        <ul id="activities" class="rows"></ul>
+      </div>
+    </section>
+
+    <section aria-labelledby="pipe-heading">
+      <div class="section-head">
+        <h2 id="pipe-heading">Luồng dữ liệu và chất lượng</h2>
+        <p id="pipe-caption" class="hint"></p>
+      </div>
+      <dl id="pipe-stats" class="stats"></dl>
+      <h3>Độ trễ từng chặng (p50 / p95)</h3>
+      <dl id="latency" class="stats"></dl>
+      <h3>Chất lượng dữ liệu và nguồn gửi</h3>
+      <dl id="quality" class="stats"></dl>
+      <ul id="quarantine" class="rows"></ul>
+      <div class="table-wrap"><table id="tables"></table></div>
+    </section>
+    </div>
+
+    <div id="region-view" hidden>
+      <section aria-labelledby="region-heading">
+        <div class="section-head">
+          <h2 id="region-heading">Thông tin chung toàn vùng</h2>
+          <p id="region-caption" class="hint"></p>
+          <label class="day-pick" hidden>Ngày <select id="region-day"></select></label>
         </div>
-        <p id="coverage"></p>
-        <canvas id="chart" role="img" aria-describedby="coverage"></canvas>
-        <h3>Cảnh báo đang mở</h3>
-        <ul id="alerts"></ul>
+        <p class="notice">Trang này mô phỏng phần công khai cho người dân và cơ quan nhà nước: chỉ có số liệu tổng hợp theo ngày, không có tên, vị trí hay số đo của từng trang trại.</p>
+        <dl id="region-stats" class="stats"></dl>
+      </section>
+
+      <section class="two-col">
+        <div>
+          <div class="section-head"><h2>Tiến độ mùa vụ</h2></div>
+          <div class="panel"><p class="caption" id="stage-caption"></p><div id="stage-bar" class="stack"></div><div id="stage-legend" class="legend"></div></div>
+          <div class="panel"><h3>Cơ cấu giống</h3><div id="variety-bar" class="stack"></div><div id="variety-legend" class="legend"></div></div>
+        </div>
+        <div>
+          <div class="section-head"><h2>Dự kiến thu hoạch</h2></div>
+          <dl id="harvest" class="stats compact"></dl>
+          <p id="harvest-caption" class="caption"></p>
+        </div>
+      </section>
+
+      <section class="two-col">
+        <div>
+          <div class="section-head"><h2>Rủi ro độ ẩm đất</h2></div>
+          <div class="panel"><p class="caption" id="risk-caption"></p><div id="risk-bar" class="stack"></div><div id="risk-legend" class="legend"></div></div>
+          <h3>Cảnh báo 7 ngày qua</h3>
+          <dl id="region-alerts" class="stats compact"></dl>
+        </div>
+        <div>
+          <div class="section-head"><h2>Thời tiết vùng</h2></div>
+          <dl id="region-weather" class="stats compact"></dl>
+          <p id="weather-region-caption" class="caption"></p>
+          <h3>Theo huyện</h3>
+          <div class="table-wrap"><table id="districts"></table></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head"><h2>Quy tắc công bố số liệu</h2></div>
+        <ul id="region-rules" class="rows"></ul>
       </section>
     </div>
   </main>
+
+  <footer class="shell"><p id="footer" class="caption"></p></footer>
 </body>
 </html>

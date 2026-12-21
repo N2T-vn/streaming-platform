@@ -5,13 +5,13 @@
       "Sid": "BucketLocation",
       "Effect": "Allow",
       "Action": "s3:GetBucketLocation",
-      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME"
+      "Resource": "arn:aws:s3:::agristream-lakehouse-hcmut"
     },
     {
       "Sid": "ListExperimentPrefixes",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME",
+      "Resource": "arn:aws:s3:::agristream-lakehouse-hcmut",
       "Condition": {
         "StringLike": {
           "s3:prefix": [
@@ -32,13 +32,13 @@
         "s3:DeleteObject",
         "s3:AbortMultipartUpload"
       ],
-      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/exp-*"
+      "Resource": "arn:aws:s3:::agristream-lakehouse-hcmut/exp-*"
     },
     {
       "Sid": "ReadCodeArtifacts",
       "Effect": "Allow",
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::agristream-lakehouse-CHANGE-ME/artifacts/*"
+      "Resource": "arn:aws:s3:::agristream-lakehouse-hcmut/artifacts/*"
     },
     {
       "Sid": "MskCluster",
@@ -47,7 +47,7 @@
         "kafka-cluster:Connect",
         "kafka-cluster:DescribeCluster"
       ],
-      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:cluster/agristream-msk/*"
+      "Resource": "arn:aws:kafka:ap-southeast-1:123456789012:cluster/agristream-msk/*"
     },
     {
       "Sid": "MskTopics",
@@ -58,7 +58,7 @@
         "kafka-cluster:ReadData",
         "kafka-cluster:WriteData"
       ],
-      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:topic/agristream-msk/*"
+      "Resource": "arn:aws:kafka:ap-southeast-1:123456789012:topic/agristream-msk/*"
     },
     {
       "Sid": "MskConsumerGroups",
@@ -67,7 +67,7 @@
         "kafka-cluster:DescribeGroup",
         "kafka-cluster:AlterGroup"
       ],
-      "Resource": "arn:aws:kafka:ap-southeast-1:ACCOUNT_ID:group/agristream-msk/*"
+      "Resource": "arn:aws:kafka:ap-southeast-1:123456789012:group/agristream-msk/*"
     }
   ]
 }

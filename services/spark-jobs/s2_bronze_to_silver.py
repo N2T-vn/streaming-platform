@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 
 from pyspark.sql import DataFrame
 from pyspark.sql.functions import (
@@ -264,6 +265,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trigger", default="10 seconds")
     parser.add_argument("--shuffle-partitions", type=int, default=8)
     parser.add_argument(
+        "--wait-for-bronze",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="If Bronze does not exist yet, check again every SECONDS instead of failing (used when S1 and S2 start together)",
+    )
+    parser.add_argument(
         "--available-now",
         action="store_true",
         help="Process the Bronze rows available at start, then stop (tests and experiments)",
@@ -280,8 +288,11 @@ def main() -> None:
         raise ValueError("--shuffle-partitions must be greater than 0")
     spark = create_spark("agristream-s2-bronze-to-silver")
     spark.conf.set("spark.sql.shuffle.partitions", str(args.shuffle_partitions))
-    if not is_delta_table(spark, paths["bronze"]):
-        raise FileNotFoundError("Bronze Delta table does not exist; start S1 and wait for its first micro-batch")
+    while not is_delta_table(spark, paths["bronze"]):
+        if args.wait_for_bronze <= 0:
+            raise FileNotFoundError("Bronze Delta table does not exist; start S1 and wait for its first micro-batch")
+        print(f"S2: Bronze not found at {paths['bronze']}; checking again in {args.wait_for_bronze}s", flush=True)
+        time.sleep(args.wait_for_bronze)
     bronze = spark.readStream.format("delta").load(paths["bronze"])
     prepared = prepare_silver(bronze)
     # Invalid timestamps must be quarantined before event-time watermarking.

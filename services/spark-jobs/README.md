@@ -34,13 +34,14 @@ docker compose -f infra/docker-compose.yml --env-file .env exec spark `
 
 Đọc theo thứ tự:
 
-    Kafka topics -> S1 -> Bronze -> S2 -> Silver/Quarantine -> B1 -> Gold
+    Kafka topics -> S1 -> Bronze -> S2 -> Silver/Quarantine -> B1 -> Gold -> B2 -> gold/region_daily
 
 | Giai đoạn | Input | Việc chính | Output |
 |---|---|---|---|
 | S1 Kafka -> Bronze | JSON messages từ soil-readings, weather-readings, farm-activities | Ingest, giữ raw payload và Kafka lineage | Bronze (Delta) |
 | S2 Bronze -> Silver | Bronze Delta, đọc streaming | Parse, chuẩn hóa, gắn tenant, validate, deduplicate | Silver Delta theo topic + Quarantine |
 | B1 Silver -> Gold | Silver soil và weather batch | Aggregate theo block/farm và cửa sổ một giờ, join weather | Gold Delta |
+| B2 Gold -> region_daily | Gold `block_hourly_metrics`, `block_alerts`, dữ liệu tham chiếu | Tổng hợp toàn vùng theo ngày, áp dụng quy tắc công bố | `gold/region_daily` |
 
 ### Bronze: input và output
 
@@ -147,6 +148,17 @@ Job: b1_silver_to_gold.py
 
 Aggregate weather trước khi join là bắt buộc để một lượng mưa không bị nhân lên theo số block trong farm.
 
+### B2 - Gold -> region_daily ("Thông tin chung")
+
+Job: b2_region_daily.py (phần quy tắc thuần Python: region_rules.py)
+
+1. Spark đọc Gold và rút gọn theo ngày (giờ Việt Nam): độ ẩm TB mỗi ô-ngày, mưa và nhiệt độ mỗi trang trại-ngày (mỗi trang trại-giờ chỉ tính một lần), số cảnh báo theo loại-ngày.
+2. `region_rules.build_rows` tính cho từng ngày: quy mô, tiến độ gieo, giai đoạn sinh trưởng, cơ cấu giống, cửa sổ và sản lượng thu hoạch ước tính (từ dữ liệu tham chiếu), tỷ lệ diện tích dưới ngưỡng hạn / trên ngưỡng úng, mưa ngày và 7 ngày, nhiệt độ, cảnh báo 7 ngày, bảng theo huyện.
+3. Quy tắc công bố: ít nhất `--min-farms` trang trại (`REGION_MIN_FARMS`, mặc định 3), không trang trại nào chiếm hơn 70 % diện tích nhóm, làm tròn (0,5 ha, 5 %, 0,5 °C, 1 mm). Con số bị ẩn được ghi NULL kèm lý do; bảng không có cột định danh trang trại, ô, chủ, toạ độ hay thiết bị.
+4. Ghi overwrite `gold/region_daily` trong một commit (mỗi ngày có Gold một dòng; chưa có Gold thì một dòng cho hôm nay, giới hạn trong vụ).
+
+Compose service `b2-region` (profile `pipeline`) chạy lại mỗi `REGION_INTERVAL_SECONDS` (mặc định 300). Chạy một lần: `spark-submit services/spark-jobs/b2_region_daily.py --storage-root s3 --min-farms 2`.
+
 ## Ý nghĩa schema chung ở Silver
 
 Schema chung chỉ là khung xử lý, gồm metadata, identity, event_time, measurement columns, quality columns và tenant_id. Ví dụ weather không có soil_moisture_pct nên field đó là null; soil không có air_temp_c nên field đó là null.
@@ -160,7 +172,7 @@ Lợi ích:
 
 ## Parquet và Delta Lake
 
-Bronze, Silver, Quarantine và Gold là bảng Delta Lake ([ADR-0002](../../docs/adr/0002-use-delta-lake.md)). Dữ liệu vẫn nằm trong file Parquet, nhưng `_delta_log/` ghi lại commit nên bên đọc chỉ thấy commit đã hoàn tất, có versioning và time travel. Mỗi bảng chỉ có một job ghi (S1 → Bronze, S2 → Silver/Quarantine, B1 → Gold).
+Bronze, Silver, Quarantine và Gold là bảng Delta Lake ([ADR-0002](../../docs/adr/0002-use-delta-lake.md)). Dữ liệu vẫn nằm trong file Parquet, nhưng `_delta_log/` ghi lại commit nên bên đọc chỉ thấy commit đã hoàn tất, có versioning và time travel. Mỗi bảng chỉ có một job ghi (S1 → Bronze, S2 → Silver/Quarantine, B1 → Gold, B2 → `gold/region_daily`).
 
 
 ## Vai trò
@@ -169,16 +181,19 @@ Bronze, Silver, Quarantine và Gold là bảng Delta Lake ([ADR-0002](../../docs
 Kafka → S1 Structured Streaming → Bronze
       → S2 Structured Streaming → Silver
       → B1 Spark Batch → hourly Gold
+      → B2 Spark Batch → gold/region_daily
 ```
 
-S1/S2 là streaming jobs; B1 chỉ dùng batch `read`/`write`. Chi tiết xem [docs/data-contract.md](../../docs/data-contract.md) và [docs/architecture.md](../../docs/architecture.md).
+S1/S2 là streaming jobs; B1 và B2 chỉ dùng batch `read`/`write`. Chi tiết xem [docs/data-contract.md](../../docs/data-contract.md) và [docs/architecture.md](../../docs/architecture.md).
 
 ## Thành phần
 
 - [s1_kafka_to_bronze.py](s1_kafka_to_bronze.py): raw Kafka payload và metadata vào bảng Bronze Delta (local hoặc S3).
 - [s2_bronze_to_silver.py](s2_bronze_to_silver.py): parse, validate, tenant mapping, deduplicate, quality flags và Quarantine.
 - [b1_silver_to_gold.py](b1_silver_to_gold.py): aggregate soil/weather độc lập theo hourly event-time rồi join, overwrite Gold deterministic.
+- [b2_region_daily.py](b2_region_daily.py), [region_rules.py](region_rules.py): tổng hợp toàn vùng theo ngày cho trang "Thông tin chung", áp dụng quy tắc công bố trước khi ghi.
 - [common.py](common.py): schemas, paths và development farm-to-tenant registry.
+- [tests/test_region.py](tests/test_region.py): quy tắc công bố (chạy được không cần Spark) và phần rút gọn bằng Spark của B2.
 - [tests/run_tests.py](tests/run_tests.py): regression test cho malformed JSON, duplicate, invalid measurement, tenant isolation và rainfall join.
 
 Output mặc định nằm dưới `data/lakehouse-local-delta/`; dùng `--storage-root s3` để ghi lên S3 (xem [development-guide](../../docs/development-guide.md#chạy-với-lakehouse-trên-s3)). Package Delta, Kafka và S3A khai báo trong [conf/spark-defaults.conf](conf/spark-defaults.conf).

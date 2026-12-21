@@ -130,6 +130,7 @@ def default_paths(root: str | Path) -> dict[str, str]:
         "quarantine": join_path(base, "quarantine"),
         "gold": join_path(base, "gold", "block_hourly_metrics"),
         "gold_alerts": join_path(base, "gold", "block_alerts"),
+        "gold_region": join_path(base, "gold", "region_daily"),
         "checkpoints": join_path(base, "checkpoints"),
     }
 
