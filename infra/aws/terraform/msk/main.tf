@@ -83,7 +83,8 @@ resource "aws_secretsmanager_secret_policy" "scram" {
 }
 
 resource "aws_msk_configuration" "main" {
-  name           = "${local.name}-config"
+  # Version in the name: a version change replaces the configuration without a name clash.
+  name           = "${local.name}-config-${replace(var.msk_kafka_version, ".", "-")}"
   kafka_versions = [var.msk_kafka_version]
   # Same values as infra/aws/msk-cluster-config.properties.
   server_properties = <<-PROPERTIES

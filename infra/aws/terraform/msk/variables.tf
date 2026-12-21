@@ -153,10 +153,10 @@ variable "msk_instance_type" {
 variable "msk_kafka_version" {
   description = "Kafka version of the MSK cluster."
   type        = string
-  default     = "3.6.0"
+  default     = "3.9.x"
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9x]+(\\.kraft)?$", var.msk_kafka_version))
-    error_message = "msk_kafka_version must look like 3.6.0."
+    error_message = "msk_kafka_version must look like 3.9.x (MSK standard brokers need 3.8.x or later)."
   }
 }
 
