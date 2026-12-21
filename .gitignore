@@ -70,3 +70,8 @@ agristream-certs*/
 # CloudShell bundles and downloaded experiment archives (raw results/ stay in git)
 build/
 results-*.zip
+
+images/
+output/
+Specialized_project_report.zip
+spark-unit-tests.log
