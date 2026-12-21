@@ -109,7 +109,7 @@ def run(dep: Deployment, aws: Aws) -> Dict[str, Any]:
             "echo ---",
             "grep -E '^(KAFKA_AUTH|LAKEHOUSE_PREFIX|MSK_BOOTSTRAP_SERVERS|REGION_MIN_FARMS)=' /opt/agristream/app/.env || true",
             "echo ---",
-            "agristream-compose ps --format json 2>/dev/null || true",
+            "/usr/local/bin/agristream-compose ps --format json 2>/dev/null || true",
         ], 90)
         parts = (result["stdout"] + "\n---\n---").split("---")
         boot = parts[0].strip()

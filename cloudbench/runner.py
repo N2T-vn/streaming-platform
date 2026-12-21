@@ -204,10 +204,10 @@ class Faults(threading.Thread):
         try:
             if name == "stop-s1":
                 self._at(start)
-                result = self.aws.run_shell(self.dep.spark_instance_id, ["agristream-compose stop s1-bronze"], 120)
+                result = self.aws.run_shell(self.dep.spark_instance_id, ["/usr/local/bin/agristream-compose stop s1-bronze"], 120)
                 self._record("stop s1-bronze", status=result["status"])
                 self._at(start + length)
-                result = self.aws.run_shell(self.dep.spark_instance_id, ["agristream-compose start s1-bronze"], 120)
+                result = self.aws.run_shell(self.dep.spark_instance_id, ["/usr/local/bin/agristream-compose start s1-bronze"], 120)
                 self._record("start s1-bronze", status=result["status"])
             elif name == "restart-broker":
                 self._at(start)

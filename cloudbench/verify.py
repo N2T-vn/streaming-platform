@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from .deploy import Aws, BenchError, Deployment
 from .events import Message
 
-VERIFY = "agristream-compose exec -T web python -m app.bench_verify"
+VERIFY = "/usr/local/bin/agristream-compose exec -T web python -m app.bench_verify"
 
 
 def build_manifest(label: str, plan: List[Message], acked: Dict[int, float], started_at: str,

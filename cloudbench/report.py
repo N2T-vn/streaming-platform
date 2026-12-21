@@ -10,27 +10,27 @@ from typing import Any, Dict, List, Optional
 from .cloudwatch import pick
 
 COLUMNS = [
-    ("arch", "kiến trúc"), ("label", "lần chạy"), ("scenario", "kịch bản"), ("passed", "đạt"),
-    ("rate_target", "tốc độ đặt (msg/s)"), ("rate_achieved", "tốc độ đạt (msg/s)"), ("published", "đã gửi"),
-    ("acked", "PUBACK"), ("kafka_messages", "vào Kafka"), ("delivered_pct", "tới lakehouse %"),
-    ("silent_loss", "mất không dấu vết"), ("rule_errors", "lỗi rule (iot-errors)"), ("wrong_outcome", "sai kết quả S2"),
-    ("duplicates_removed", "bản trùng đã loại"), ("ack_p95_ms", "PUBACK p95 (ms)"),
-    ("sent_to_iot_p50", "gửi→IoT p50 (s)"), ("iot_to_kafka_p50", "IoT→Kafka p50 (s)"), ("iot_to_kafka_p95", "IoT→Kafka p95 (s)"),
-    ("kafka_to_bronze_p50", "Kafka→Bronze p50 (s)"), ("sent_to_bronze_p50", "gửi→Bronze p50 (s)"),
-    ("sent_to_bronze_p95", "gửi→Bronze p95 (s)"), ("drain_processed_s", "xử lý xong sau (s)"),
+    ("arch", "architecture"), ("label", "run"), ("scenario", "scenario"), ("passed", "passed"),
+    ("rate_target", "target rate (msg/s)"), ("rate_achieved", "achieved rate (msg/s)"), ("published", "published"),
+    ("acked", "PUBACK"), ("kafka_messages", "in Kafka"), ("delivered_pct", "reached lakehouse %"),
+    ("silent_loss", "silent loss"), ("rule_errors", "rule errors (iot-errors)"), ("wrong_outcome", "wrong S2 outcome"),
+    ("duplicates_removed", "duplicates removed"), ("ack_p95_ms", "PUBACK p95 (ms)"),
+    ("sent_to_iot_p50", "sent→IoT p50 (s)"), ("iot_to_kafka_p50", "IoT→Kafka p50 (s)"), ("iot_to_kafka_p95", "IoT→Kafka p95 (s)"),
+    ("kafka_to_bronze_p50", "Kafka→Bronze p50 (s)"), ("sent_to_bronze_p50", "sent→Bronze p50 (s)"),
+    ("sent_to_bronze_p95", "sent→Bronze p95 (s)"), ("drain_processed_s", "processed after (s)"),
     ("spark_cpu_max", "CPU Spark EC2 max %"), ("broker_cpu_max", "CPU broker max %"),
     ("cw_rule_failure", "CW rule Failure"), ("cw_throttle", "CW PublishIn.Throttle"),
 ]
 NOTES = """\
-Ghi chú cách đọc:
-- "tới lakehouse %" = sự kiện có mặt ở Silver hoặc Quarantine / sự kiện đã gửi (trừ thử nghiệm bị chặn).
-- "mất không dấu vết" = đã có PUBACK nhưng không thấy ở bảng nào và cũng không có trong s3://<bucket>/iot-errors/.
-- Độ trễ đo trên bản đầu tiên của mỗi sự kiện ở Bronze: sent_at (đồng hồ CloudShell), iot_received_at_ms
-  (IoT Core), Kafka timestamp (producer của IoT rule), ingested_at (S1 trên EC2). Các đồng hồ đồng bộ NTP;
-  sai lệch vài ms. Kafka→Bronze gồm cả chu kỳ trigger 10 s của S1.
-- "xử lý xong sau" lấy từ các lần kiểm tra cách nhau 20 s, nên sai số khoảng ±20 s.
-- Metric CloudWatch của IoT (PublishIn.*) tính cho cả tài khoản trong cửa sổ chạy.
-- CPU broker: MSK = CpuUser + CpuSystem lớn nhất của 2 broker; Kafka EC2 = CPUUtilization lớn nhất.
+How to read:
+- "reached lakehouse %" = events found in Silver or Quarantine / events sent (denied probes excluded).
+- "silent loss" = acknowledged (PUBACK) but found in no table and not in s3://<bucket>/iot-errors/.
+- Latency uses the first copy of each event in Bronze: sent_at (CloudShell clock), iot_received_at_ms
+  (IoT Core), Kafka timestamp (IoT rule producer), ingested_at (S1 on EC2). Clocks are NTP-synced;
+  skew is a few ms. Kafka→Bronze includes the 10 s S1 trigger interval.
+- "processed after" comes from checks 20 s apart, so it is accurate to about ±20 s.
+- IoT CloudWatch metrics (PublishIn.*) cover the whole account during the run window.
+- Broker CPU: MSK = max CpuUser + CpuSystem of the 2 brokers; Kafka EC2 = max CPUUtilization.
 """
 
 
@@ -102,6 +102,25 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
+SHORT = ["arch", "scenario", "passed", "published", "acked", "kafka_messages", "delivered_pct", "silent_loss",
+         "wrong_outcome"]
+
+
+def short_table(results: Path) -> str:
+    """Aligned plain-text table of the columns the feasibility check needs (fits a screenshot)."""
+    titles = dict(COLUMNS)
+    rows = [[titles[key] for key in SHORT]] + [[_cell(row[key]) for key in SHORT] for row in collect(results)]
+    widths = [max(len(row[i]) for row in rows) for i in range(len(SHORT))]
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
+    lines.insert(1, "  ".join("-" * width for width in widths))
+    for path in sorted(results.glob("*/cost.json")):
+        cost = _load(path)
+        if cost:
+            lines.append(f"cost {path.parent.name}: {cost['usd_per_hour']} USD/hour "
+                         f"({cost['usd_per_month_24x7']} USD/month if 24/7)")
+    return "\n".join(lines)
+
+
 def write(results: Path) -> Dict[str, Any]:
     rows = collect(results)
     results.mkdir(parents=True, exist_ok=True)
@@ -109,13 +128,13 @@ def write(results: Path) -> Dict[str, Any]:
         writer = csv.DictWriter(handle, fieldnames=[key for key, _ in COLUMNS])
         writer.writeheader()
         writer.writerows(rows)
-    lines = ["# Kết quả đo AgriStream trên AWS", "", f"{len(rows)} lần chạy đã hoàn tất.", "",
+    lines = ["# AgriStream measurements on AWS", "", f"{len(rows)} finished run(s).", "",
              "| " + " | ".join(title for _, title in COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     lines += ["| " + " | ".join(_cell(row[key]) for key, _ in COLUMNS) + " |" for row in rows]
     costs = [(path.parent.name, _load(path)) for path in sorted(results.glob("*/cost.json"))]
     if costs:
-        lines += ["", "## Chi phí theo giờ khi stack đang chạy", "", "| kiến trúc | USD/giờ | USD/tháng nếu chạy 24/7 | thiếu giá |", "|---|---|---|---|"]
-        lines += [f"| {arch} | {cost['usd_per_hour']} | {cost['usd_per_month_24x7']} | {'có' if cost['incomplete'] else 'không'} |"
+        lines += ["", "## Hourly cost while the stack runs", "", "| architecture | USD/hour | USD/month if 24/7 | price missing |", "|---|---|---|---|"]
+        lines += [f"| {arch} | {cost['usd_per_hour']} | {cost['usd_per_month_24x7']} | {'yes' if cost['incomplete'] else 'no'} |"
                   for arch, cost in costs if cost]
     lines += ["", NOTES]
     (results / "report.md").write_text("\n".join(lines), encoding="utf-8")

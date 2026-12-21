@@ -30,18 +30,18 @@ class Scenario:
 
 
 SCENARIOS: Dict[str, Scenario] = {s.name: s for s in (
-    Scenario("smoke", "Đường đi đầu-cuối hoạt động, số liệu kiểm tra có mặt", rate=5, duration=60),
-    Scenario("steady", "Độ trễ từng chặng và tài nguyên ở tải nền", rate=20, duration=600),
-    Scenario("load-60", "Bậc tải 1", rate=60, duration=300),
-    Scenario("load-120", "Bậc tải 2", rate=120, duration=300),
-    Scenario("load-180", "Bậc tải 3, gần giới hạn 100 msg/s mỗi kết nối IoT", rate=180, duration=180),
-    Scenario("quality", "S2: loại trùng, gắn cờ ngoài khoảng, Quarantine sai schema và sai nguồn",
+    Scenario("smoke", "End-to-end path works; verification data present", rate=5, duration=60),
+    Scenario("steady", "Per-hop latency and resources at baseline load", rate=20, duration=600),
+    Scenario("load-60", "Load step 1", rate=60, duration=300),
+    Scenario("load-120", "Load step 2", rate=120, duration=300),
+    Scenario("load-180", "Load step 3, near the 100 msg/s per IoT connection limit", rate=180, duration=180),
+    Scenario("quality", "S2: dedup, out-of-range flags, Quarantine for bad schema and wrong source",
              rate=20, duration=180, duplicate_pct=5, out_of_range_pct=2, bad_schema_pct=1, mismatch_pct=1),
-    Scenario("security", "IoT Policy chặn publish sang farm khác và client ID lạ; payload giả farm bị S2 cách ly",
+    Scenario("security", "IoT Policy blocks cross-farm publish and foreign client IDs; spoofed farm payloads quarantined by S2",
              rate=5, duration=60, mismatch_pct=10, security_probes=True),
-    Scenario("s1-pause", "Dừng S1 120 s: Kafka giữ dữ liệu, S1 đọc bù khi chạy lại, không mất bản ghi",
+    Scenario("s1-pause", "Stop S1 for 120 s: Kafka retains data, S1 catches up on restart, no record lost",
              rate=20, duration=360, fault=("stop-s1", 60, 120), drain_timeout=900),
-    Scenario("broker-restart", "Khởi động lại broker giữa lúc chạy: MSK còn broker thứ hai, Kafka EC2 một node",
+    Scenario("broker-restart", "Restart a broker mid-run: MSK keeps a second broker, Kafka EC2 has one node",
              rate=20, duration=420, fault=("restart-broker", 120, 0), drain_timeout=1200),
 )}
 

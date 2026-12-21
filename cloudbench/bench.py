@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import os
 import sys
 import time
@@ -102,12 +103,15 @@ def cmd_cwjson(args) -> int:
     return 0
 
 
-def cmd_report(_args) -> int:
-    from .report import write
+def cmd_report(args) -> int:
+    from .report import short_table, write
 
     result = write(RESULTS)
     print(f"{result['rows']} finished runs -> {result['markdown']}, {result['csv']}")
-    print(Path(result["markdown"]).read_text(encoding="utf-8"))
+    if getattr(args, "short", False):
+        print(short_table(RESULTS))
+    else:
+        print(Path(result["markdown"]).read_text(encoding="utf-8"))
     return 0
 
 
@@ -142,6 +146,8 @@ def run_one(dep: Deployment, aws: Aws, label: str, scenario, args) -> int:
     out = run_dir(dep, label)
     if (out / "summary.json").is_file() and not args.force:
         raise BenchError(f"{out} already exists. Use another label, or --force to overwrite.")
+    if out.exists():
+        shutil.rmtree(out)  # --force: start clean, never mix files of an old run with the new one
     out.mkdir(parents=True, exist_ok=True)
     summary: Dict[str, Any] = {"label": label, "arch": dep.architecture, "scenario": scenario.name,
                                "purpose": scenario.purpose, "rate_target": scenario.rate, "duration_s": scenario.duration,
@@ -162,7 +168,11 @@ def run_one(dep: Deployment, aws: Aws, label: str, scenario, args) -> int:
     before = verify.offsets(dep, aws)
     save(out / "offsets_before.json", before)
 
-    plan = build_plan(scenario, seed_for(label))
+    # A fresh seed per attempt: S2 drops topic:event_id it has already seen, so a rerun with the
+    # ids of an earlier attempt would look like lost events. The seed is saved to replay the plan.
+    seed = seed_for(f"{label}@{time.time_ns()}")
+    summary["seed"] = seed
+    plan = build_plan(scenario, seed)
     log(f"[{label}] {len(plan)} messages over {scenario.duration}s at {scenario.rate} msg/s; expected {expected_counts(plan)}")
     stats = Stats()
     sampler = DockerSampler(dep, aws, every=args.sample_every)
@@ -176,7 +186,7 @@ def run_one(dep: Deployment, aws: Aws, label: str, scenario, args) -> int:
     ended = time.monotonic()
     probes: Optional[List[Any]] = None
     if scenario.security_probes and len(dep.farms) >= 2:
-        probe = probe_message(seed_for(label), dep.farms[0], dep.farms[1])
+        probe = probe_message(seed, dep.farms[0], dep.farms[1])
         summary["security"] = security_probes(dep.iot_endpoint, dep.cert_dir, dep.farms, probe, port=dep.iot_port)
         probes = [probe]
         log(f"[{label}] security probes: {summary['security']}")
@@ -243,7 +253,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("scenarios", help="list scenarios").set_defaults(func=cmd_scenarios)
     sub.add_parser("precheck", help="check the deployment").set_defaults(func=cmd_precheck)
     sub.add_parser("cost", help="hourly price of the stack").set_defaults(func=cmd_cost)
-    sub.add_parser("report", help="table of finished runs").set_defaults(func=cmd_report)
+    report = sub.add_parser("report", help="table of finished runs")
+    report.add_argument("--short", action="store_true", help="only pass/loss columns and cost (for a screenshot)")
+    report.set_defaults(func=cmd_report)
     sub.add_parser("cwjson", help="CloudWatch console graph sources with one band per run").set_defaults(func=cmd_cwjson)
 
     def run_options(p):

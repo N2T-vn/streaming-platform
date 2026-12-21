@@ -21,10 +21,12 @@ CONSTANTS = {  # USD, from the public price pages; checked by hand, not by the A
 
 
 def _first_price(price_item: str, unit: Optional[str] = None) -> Optional[float]:
+    """First positive on-demand USD price; unit may list alternatives separated by '|' ("Hrs|hours")."""
     item = json.loads(price_item)
+    units = {u.lower() for u in unit.split("|")} if unit else None
     for term in item.get("terms", {}).get("OnDemand", {}).values():
         for dimension in term.get("priceDimensions", {}).values():
-            if unit and dimension.get("unit") != unit:
+            if units and str(dimension.get("unit", "")).lower() not in units:
                 continue
             value = float(dimension.get("pricePerUnit", {}).get("USD", "0") or 0)
             if value > 0:
@@ -66,8 +68,11 @@ def msk_prices(pricing, region: str, broker_type: str) -> Dict[str, Optional[flo
         item = json.loads(raw)
         attributes = item.get("product", {}).get("attributes", {})
         values = " ".join(str(value) for value in attributes.values())
-        if broker is None and broker_type in values.split():
-            broker = _first_price(raw, "Hrs")
+        # The price list names a broker "t3.small" (instanceType) / "APS1-Kafka.t3.small" (usagetype), unit "hours".
+        size = broker_type.lower().removeprefix("kafka.")
+        usage = str(attributes.get("usagetype", "")).lower()
+        if broker is None and (usage.endswith(f"kafka.{size}") or broker_type in values.split()):
+            broker = _first_price(raw, "Hrs|hours")
         if storage is None and "storage" in values.lower() and "provisioned" not in values.lower() and "tiered" not in values.lower():
             storage = _first_price(raw, "GB-Mo")
     return {"broker_hour": broker, "storage_gb_month": storage}
