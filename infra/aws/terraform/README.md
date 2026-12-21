@@ -24,11 +24,12 @@ infra/aws/terraform/
 | Prefix S3 mặc định | `exp-kafka-ec2` | `exp-msk` |
 | VPC mặc định | `10.41.0.0/16` | `10.40.0.0/16` |
 
-Quy ước, theo skill CloudShell + Terraform:
+Quy ước:
 
 - Dùng state local (`terraform.tfstate` nằm trong thư mục root, dưới `~` của CloudShell). Đặt `TF_DATA_DIR=/tmp/tf-<arch>` (do `activate.sh` làm) để plugin không chiếm thư mục home.
 - Không cần `tfvars`. Mọi biến đều có giá trị mặc định chạy được và có `validation`. Muốn đổi thì dùng `-var`, ví dụ `tf apply -var lakehouse_prefix=exp-msk-02`.
 - Bucket lakehouse không do Terraform quản lý (vì đang chứa dữ liệu), chỉ được tham chiếu. `destroy` không xóa `exp-*`, `artifacts/`, `iot-errors/`.
 - Không chạy hai root cùng lúc, vì cả hai dùng chung IoT thing.
 - Cần thay một tài nguyên hỏng mà không phải destroy toàn bộ thì dùng `tf apply -replace=<địa chỉ>`, ví dụ `-replace=module.spark.aws_instance.spark`.
-- Bộ file chưa được `terraform validate` trên tài khoản thật (máy dựng không có quyền truy cập AWS). Gặp lỗi khi apply thì gửi nguyên văn.
+- Nếu `apply` bị ngắt (CloudShell mất kết nối) khi đang tạo MSK cluster, đợi cluster `ACTIVE` rồi `tf import aws_msk_cluster.main <ARN>` và chạy lại `tf apply`.
+- Output `dashboard_tunnel` là lệnh Session Manager để mở dashboard trên máy mình (`http://localhost:8000`).

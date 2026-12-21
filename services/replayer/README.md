@@ -1,7 +1,5 @@
 # replayer
 
-**Phụ trách:** FullStack
-
 Sinh hoặc đọc dataset rồi phát từng bản ghi theo trình tự thời gian, có hệ số tăng tốc, tới một trong hai đích (`--sink`):
 
 - `kafka` (mặc định): ghi thẳng vào Kafka local, dùng cho phát triển, CI và baseline.
@@ -60,14 +58,14 @@ $endpoint = aws iot describe-endpoint --endpoint-type iot:Data-ATS --query endpo
 
 Kiểm tra bằng **MQTT test client** trên Console (subscribe `agristream/#`). Mỗi dòng log in topic, client ID và `qos=1`; mỗi message chỉ được tính là đã gửi khi nhận PUBACK.
 
-**Thử nghiệm E7 (publish sai trang trại).** `--client-farm` buộc mọi message dùng chứng chỉ và client ID của một trang trại, kể cả message của trang trại khác:
+**Kiểm tra publish sai trang trại.** `--client-farm` buộc mọi message dùng chứng chỉ và client ID của một trang trại, kể cả message của trang trại khác:
 
 ```powershell
 & ".venv\Scripts\python.exe" services/replayer/generator.py --sink mqtt --iot-endpoint $endpoint `
   --client-farm DT-TMU-01 --ticks 1 --seed 42
 ```
 
-Kết quả mong đợi: message vào `agristream/DT-TMU-01/...` thành công; message đầu tiên vào `agristream/DT-CLA-02/...` không có PUBACK vì IoT Core ngắt kết nối, Generator dừng với lỗi `was not acknowledged ... expected E7 result`, và CloudWatch Logs của IoT Core có bản ghi lỗi phân quyền.
+Kết quả mong đợi: message vào `agristream/DT-TMU-01/...` thành công; message đầu tiên vào `agristream/DT-CLA-02/...` không có PUBACK vì IoT Core ngắt kết nối, Generator dừng với lỗi `was not acknowledged ... expected E7 result`, và CloudWatch Logs của IoT Core có bản ghi lỗi phân quyền. Trên AWS, kịch bản `security` của `cloudbench` kiểm tra trường hợp này tự động.
 
 ## Kịch bản ground truth (`--scenario`)
 
@@ -85,4 +83,3 @@ python services/replayer/generator.py --dry-run --scenario agronomic-alerts --ti
 
 Kết quả B1 mong đợi: [tests/expected/scenario-agronomic-alerts-seed-42.json](../../tests/expected/scenario-agronomic-alerts-seed-42.json).
 
-Yêu cầu trước khi tích hợp: xem [CONTRIBUTING.md](../../CONTRIBUTING.md).

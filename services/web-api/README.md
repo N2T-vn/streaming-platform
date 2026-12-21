@@ -1,6 +1,6 @@
 # Web dashboard (backend + frontend)
 
-Dashboard vận hành của AgriStream, thay cho `services/stream-dashboard` (Streamlit). Quyết định: [ADR-0008](../../docs/adr/0008-web-dashboard-streaming.md).
+Dashboard vận hành của AgriStream.
 
 - **Backend** (`services/web-api`, FastAPI): một Kafka consumer đọc 3 topic đầu vào và **đẩy** mỗi bản tin mới xuống trình duyệt bằng Server-Sent Events; đồng thời đọc Bronze/Silver/Gold trên lakehouse (S3 hoặc thư mục local) cho phần phân tích.
 - **Frontend** (`services/dashboard/public`, HTML/CSS/JS thuần): không cần build, backend phục vụ luôn.
@@ -24,7 +24,7 @@ Backend **chỉ đọc**: không ghi Kafka, không ghi Delta. Consumer của bac
 
 Quy ước:
 
-- **Dữ liệu trực tiếp là dữ liệu thô**, chưa qua S2: backend chỉ loại trùng theo `event_id` (QoS 1 có thể gửi hai lần) và gắn cờ giá trị ngoài khoảng của data contract. Lakehouse vẫn là nguồn đúng.
+- **Dữ liệu trực tiếp đọc từ Kafka, trước S2**, nên backend kiểm tra mỗi bản tin như S2 trước khi đẩy xuống trình duyệt: `schema_version`, `event_id`, trang trại có trong registry, ô/node/trạm thuộc trang trại đó, event time hợp lệ, và gateway đã xác thực (`ingest_client_id`) trùng `farm_id`. Bản tin không đạt bị bỏ và đếm theo lý do (`/api/health`); một gateway vì vậy không đưa được số đo lên trang của trang trại khác. Bản tin trùng (cùng `topic:farm_id:event_id`) bị bỏ; giá trị ngoài khoảng vẫn hiện nhưng có cờ. Lakehouse vẫn là nguồn đúng.
 - Một số đo chỉ được coi là "trực tiếp" trong `WEB_LIVE_WINDOW_SECONDS` (mặc định 30 phút) kể từ lúc tới. Khi pipeline dừng lâu hơn, phần trực tiếp hiện "Chưa có dữ liệu trực tiếp"; khi pipeline chạy lại, số đo hiện ra mà không cần tải lại trang.
 - Khi trang mở (hoặc backend vừa khởi động) mà luồng chưa giao bản tin nào của một ô, backend lấy bản ghi Silver mới nhất **do S1 nhận trong cửa sổ đó** (thẻ ghi "từ Silver").
 - Ngưỡng độ ẩm giống B1 (`services/spark-jobs/agronomy.py`): hạn = héo + 50% × (đồng ruộng − héo), úng = đồng ruộng + 10 điểm %.
@@ -47,7 +47,7 @@ Chưa có bảng (B2 chưa chạy) thì trang hiện "Chưa có bảng gold/regi
 
 | Route | Trả về |
 |---|---|
-| `GET /api/health` | Lakehouse đang đọc, trạng thái Kafka consumer, bộ đếm |
+| `GET /api/health` | Lakehouse đang đọc, trạng thái Kafka consumer, bộ đếm (nhận, trùng, gắn cờ, bị loại theo lý do) |
 | `GET /api/farms` | Trang trại, ô, ngưỡng từ `data/reference/` |
 | `GET /api/farms/{farm_id}/live` | Số đo hiện tại của từng ô và trạm, bản tin gần nhất |
 | `GET /api/farms/{farm_id}/analytics` | Gold theo giờ, cảnh báo, hoạt động |
@@ -69,17 +69,10 @@ Chưa có bảng (B2 chưa chạy) thì trang hiện "Chưa có bảng gold/regi
 
 ## Chạy trên EC2 (cùng VPC với MSK)
 
-Kafka consumer phải chạy trong VPC vì MSK không mở ra Internet. Instance role `agristream-spark-ec2` đã có `kafka-cluster:Connect`, `DescribeTopic`, `ReadData`, `DescribeGroup`, `AlterGroup` (`infra/aws/iam-policy-spark-ec2.json`) và security group của EC2 đã được `sg-msk` cho vào cổng 9098, nên không cần cấp thêm quyền.
-
-```bash
-# .env trên EC2: MSK_BOOTSTRAP_SERVERS=<chuỗi IAM :9098>, KAFKA_AUTH=iam, không đặt access key
-docker compose -f infra/docker-compose.yml --env-file .env --profile dashboard up -d --build web
-```
-
-Trên máy mình (không mở cổng trong security group):
+Khi triển khai bằng Terraform, backend được khởi động cùng các job Spark trên EC2 và đọc Kafka trong VPC (MSK qua IAM bằng instance role, hoặc Kafka trên EC2 qua cổng 9092). Không mở cổng 8000 ra Internet; trên máy mình (cần AWS CLI và Session Manager plugin) chạy lệnh trong output `dashboard_tunnel` của Terraform:
 
 ```powershell
-aws ssm start-session --target <instance-id> `
+aws ssm start-session --region ap-southeast-1 --target <instance-id> `
   --document-name AWS-StartPortForwardingSession `
   --parameters "portNumber=8000,localPortNumber=8000"
 ```
@@ -116,5 +109,5 @@ python -m pytest -q tests
 ## Giới hạn
 
 - Chưa có đăng nhập: bộ chọn trang trại chỉ là bộ lọc hiển thị, **không phải phân quyền tenant**. Không mở dashboard ra Internet.
-- Một tiến trình, một worker: bộ đệm trực tiếp nằm trong RAM. Chạy nhiều instance cần chia sẻ qua Redis hoặc đọc topic đầu ra (xem [websocket.md](../../docs/api/websocket.md)).
+- Một tiến trình, một worker: bộ đệm trực tiếp nằm trong RAM.
 - Độ trễ "gửi → dashboard" so đồng hồ của Generator với đồng hồ EC2; sai lệch nhỏ là do lệch đồng hồ.

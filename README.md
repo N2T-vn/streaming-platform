@@ -1,77 +1,87 @@
-# AgriStream — Multi-Tenant Smart Farm Monitoring Platform
+# AgriStream
 
-Đồ án chuyên ngành: **Nghiên cứu và phát triển giải pháp truyền dẫn, lưu trữ và phân tích dữ liệu cho vùng trồng nông nghiệp trên nền tảng điện toán đám mây**, áp dụng cho vùng trồng mè với dữ liệu IoT mô phỏng từ nhiều trang trại. Trọng tâm là **cloud data streaming**; website không thuộc phạm vi nghiệm thu.
+Nền tảng cloud truyền dẫn, lưu trữ và phân tích dữ liệu dòng cho vùng trồng nông nghiệp, thí điểm trên vùng trồng mè
+(Đồng Tháp) với dữ liệu IoT mô phỏng từ nhiều trang trại.
 
-## Kiến trúc mục tiêu
+Đồ án chuyên ngành: *Nghiên cứu và phát triển giải pháp truyền dẫn, lưu trữ và phân tích dữ liệu cho vùng trồng nông
+nghiệp trên nền tảng điện toán đám mây*.
+
+## Kiến trúc
 
 ```text
-Generator (gateway theo farm) ─MQTT─► AWS IoT Core ─► Amazon MSK ─┬─► Spark trên EC2 (consumer 1)
-                                                                  │     S1 Streaming → Bronze → S2 Streaming → Silver → B1 Batch → Gold → B2 → region_daily
-                                                                  │     (Delta Lake trên Amazon S3)
-                                                                  └─► Web backend (consumer 2) ─SSE─► dashboard: số đo trực tiếp
-    Gold → query CLI (tenant-scoped); Bronze/Silver/Gold → dashboard (phân tích, chất lượng, Thông tin chung)
+Gateway theo farm ─MQTT/TLS─► AWS IoT Core ─rule─► Kafka (Amazon MSK hoặc Kafka trên EC2)
+                                                     ├─► Spark trên EC2: S1 → Bronze → S2 → Silver/Quarantine → B1 → Gold → B2 → region_daily
+                                                     │     (Delta Lake trên Amazon S3)
+                                                     └─► Web backend (FastAPI) ─SSE─► dashboard
 ```
 
-Kafka có hai consumer group độc lập: **S1** (ghi Bronze lên S3, offset trong checkpoint) và **web backend** (đẩy số đo mới xuống trình duyệt, không commit offset). S3 không đọc Kafka trực tiếp; S1 là thành phần đưa dữ liệu từ Kafka vào lakehouse. Lớp broker có thể là Amazon MSK hoặc Apache Kafka tự vận hành trên EC2 (baseline); Amazon Kinesis Data Streams được cân nhắc như phương án thay thế (xem [architecture.md](docs/architecture.md#8-phương-án-broker)).
+- **Truyền dẫn:** mỗi trang trại là một IoT thing với chứng chỉ X.509 riêng; IoT Policy chỉ cho gateway publish vào topic
+  của chính trang trại đó. IoT rule thêm `ingest_client_id`, `iot_received_at_ms` và chuyển message vào Kafka.
+- **Xử lý:** S1 ghi nguyên bản vào Bronze; S2 kiểm tra, gắn tenant, loại trùng và tách Silver/Quarantine; B1 tính chỉ số
+  theo giờ và cảnh báo khô hạn/úng; B2 tính số liệu toàn vùng theo ngày với quy tắc công bố.
+- **Ứng dụng:** dashboard đọc Kafka cho dữ liệu trực tiếp và đọc lakehouse cho phân tích; trợ lý AI dạng CLI trả lời câu
+  hỏi của người dùng trang trại bằng các tool chỉ đọc, giới hạn theo tenant.
+- **Triển khai:** Terraform cho hai kiến trúc (Kafka trên EC2, MSK), chạy từ AWS CloudShell.
 
-Chế độ local (Kafka Docker + Spark Docker) dùng cho phát triển, CI và baseline thí nghiệm. Chi tiết: [docs/architecture.md](docs/architecture.md); phạm vi và tiêu chí nghiệm thu: [docs/scope.md](docs/scope.md).
+## Cấu trúc repo
 
-## Thành phần hiện có
-
-| Thành phần | Trạng thái |
+| Thư mục | Nội dung |
 |---|---|
-| Kafka KRaft, topic init, Kafka UI (local) | Implemented |
-| Generator/Replayer: ghi Kafka (local) hoặc MQTT tới IoT Core với chứng chỉ theo farm (`--sink mqtt`); kịch bản ground truth | Implemented |
-| Spark S1/S2/B1, query Gold theo tenant | Implemented, Delta Lake local hoặc S3 (`--storage-root s3`); chạy liên tục bằng `docker compose --profile pipeline` |
-| JSON Schemas và reference data | Implemented |
-| Phân tích cây mè: `crop_stage`, cảnh báo, kịch bản ground truth (P0-13) | Implemented (Gold Delta); có regression test |
-| AI agent (P0-14) | Chỉ nghiên cứu, không triển khai nguyên mẫu — [docs/research/04-ai-agent.md](docs/research/04-ai-agent.md), [ADR-0007](docs/adr/0007-ai-agent-research-only.md) |
-| AWS: IoT Core → MSK → Spark trên EC2 → S3 | Đã dựng thủ công trên Console (pilot) |
-| Terraform hai kiến trúc (IoT Core → Kafka trên EC2, IoT Core → MSK), hai gói CloudShell và bộ đo `cloudbench` ([docs/cloud-experiments.md](docs/cloud-experiments.md)) | Implemented, đã kiểm thử offline; chưa apply trên tài khoản |
-| Thí nghiệm trên AWS: tải, độ trễ, chất lượng dữ liệu, bảo mật, sự cố S1/broker, chi phí theo giờ | Bộ đo sẵn sàng; chưa chạy |
-| Dashboard web (`services/web-api` + `services/dashboard/public`): luồng trực tiếp từ Kafka qua SSE, Gold/cảnh báo/độ trễ/chất lượng từ lakehouse; thay dashboard Streamlit ([ADR-0008](docs/adr/0008-web-dashboard-streaming.md)) | Implemented — [hướng dẫn](services/web-api/README.md) |
-| Trang "Thông tin chung": job Spark B2 ghi `gold/region_daily` (ngưỡng tối thiểu số trang trại, làm tròn), dashboard đọc bảng này | Implemented |
-| `services/stream-dashboard` (Streamlit), `services/backend` (SQLite) | Đã thay bằng dashboard web, giữ để tham khảo |
+| [services/replayer](services/replayer/README.md) | Generator: sinh dữ liệu mô phỏng, gửi vào Kafka local hoặc IoT Core (MQTT) |
+| [services/spark-jobs](services/spark-jobs/README.md) | Các job Spark S1, S2, B1, B2 và test |
+| [services/web-api](services/web-api/README.md) | Backend dashboard (FastAPI) |
+| [services/dashboard](services/dashboard/README.md) | Frontend dashboard (HTML/CSS/JS) |
+| [services/agent](services/agent/README.md) | Trợ lý AI (CLI, OpenAI tool-calling) |
+| [infra/aws/terraform](infra/aws/terraform/README.md) | Terraform cho hai kiến trúc AWS |
+| [infra/aws](infra/aws/README.md) | Bucket lakehouse, IAM, cấu hình AWS dùng chung |
+| `infra/docker-compose.yml` | Kafka, Spark, pipeline, generator, dashboard chạy bằng Docker |
+| [cloudbench](docs/cloud-experiments.md) | Bộ kiểm thử và đo đạc trên AWS |
+| [data](data/README.md), `schemas/` | Dữ liệu tham chiếu, dữ liệu mẫu, JSON Schema |
+| `tools/` | Đóng gói cho CloudShell (`build_bundles.py`), kiểm tra dữ liệu mẫu |
+| [report](report/README.md) | Báo cáo LaTeX |
+| `docs/` | Kiến trúc, hợp đồng dữ liệu, thí nghiệm, ADR |
 
-## Bắt đầu nhanh
+## Chạy local
+
+Cần Docker và Python 3.10+.
 
 ```powershell
 Copy-Item .env.example .env
 docker compose -f infra/docker-compose.yml --env-file .env up -d --build kafka kafka-init kafka-ui spark
 ```
 
-Generator host:
+Chạy pipeline liên tục trên lakehouse local (đặt `PIPELINE_STORAGE_ROOT=data/lakehouse-local-delta` trong `.env`):
 
 ```powershell
-& ".venv\Scripts\python.exe" -m pip install -r services/replayer/requirements.txt
-& ".venv\Scripts\python.exe" services/replayer/generator.py `
-  --bootstrap-server 127.0.0.1:9092 --ticks 2 `
-  --event-interval-seconds 900 --send-interval-seconds 3 --speed 1 --seed 42
+docker compose -f infra/docker-compose.yml --env-file .env --profile pipeline up -d --build s1-bronze s2-silver b1-gold b2-region
+# đợi S1 sẵn sàng (khoảng 1 phút, S1 đọc từ offset mới nhất) rồi phát dữ liệu
+docker compose -f infra/docker-compose.yml --env-file .env --profile tools run --rm --build generator --ticks 8 --seed 42
+docker compose -f infra/docker-compose.yml --env-file .env --profile dashboard up -d --build web
 ```
 
-Hướng dẫn đầy đủ, gồm S1/S2/B1, Kafka consumer, smoke test cho collaborator, inspect output và troubleshooting: [docs/development-guide.md](docs/development-guide.md).
+Dashboard: `http://localhost:8000`. Kafka UI: `http://localhost:8081`.
 
-## Tài liệu chính
+## Chạy trên AWS
 
-- [scope.md](docs/scope.md): phạm vi Phase 1, P0/P1, thí nghiệm E1–E8 (E9 chỉ thiết kế) và DoD.
-- [research/](docs/research/README.md): phần nghiên cứu theo đề cương — loại dữ liệu vùng trồng (YC1), so sánh kiến trúc dữ liệu lớn (YC2), nghiên cứu tích hợp AI agent (YC4).
-- [architecture.md](docs/architecture.md): kiến trúc cloud streaming, cách ly tenant, storage và recovery.
-- [data-contract.md](docs/data-contract.md): MQTT, Kafka topics, schemas, time semantics, Bronze/Silver/Gold và phân tích cây mè.
-- [interfaces.md](docs/interfaces.md): interface dữ liệu, query CLI và thiết kế agent tools.
-- [development-guide.md](docs/development-guide.md): setup, commands, CI/workflow và troubleshooting.
-- [testing.md](docs/testing.md): correctness, reconciliation, recovery và cloud evaluation.
-- [adr/](docs/adr/README.md): các quyết định kiến trúc.
-- [future-improvements.md](docs/future-improvements.md): hướng Phase 2.
+Đóng gói bằng `python tools/build_bundles.py`, rồi làm theo [docs/cloud-experiments.md](docs/cloud-experiments.md):
+upload gói lên CloudShell, `terraform apply`, kiểm tra bằng `cloudbench precheck`, chạy kịch bản kiểm thử và
+`terraform destroy` sau khi dùng. Dashboard trên EC2 không mở ra Internet; truy cập qua Session Manager port forwarding
+(lệnh có trong output `dashboard_tunnel` của Terraform).
 
-Machine-readable contracts vẫn được giữ tại [schemas/](schemas/) và [docs/api/openapi.yaml](docs/api/openapi.yaml). Reference materials được giữ nguyên trong [docs/refer/](docs/refer/). ADR history được giữ trong [docs/adr/](docs/adr/).
+## Kiểm thử
 
-## Địa chỉ local
+```powershell
+# Spark (trong container)
+docker compose -f infra/docker-compose.yml --env-file .env run --rm --no-deps spark bash services/spark-jobs/tests/run_unit_tests.sh
+# Backend dashboard và trợ lý AI
+cd services/web-api; python -m pytest -q tests; cd ../agent; python -m pytest -q tests
+```
 
-| Thành phần | Địa chỉ |
-|---|---|
-| Kafka từ host | `127.0.0.1:9092` |
-| Kafka từ container | `kafka:29092` |
-| Kafka UI | `http://localhost:8081` |
-| Dashboard web | `http://localhost:8000` |
+## Tài liệu
 
-Không commit `.env`, credentials, generated data, checkpoints hoặc local volumes. Không deploy AWS resources từ bước local quick start.
+- [docs/architecture.md](docs/architecture.md): kiến trúc, cách ly tenant, lưu trữ.
+- [docs/data-contract.md](docs/data-contract.md): MQTT, Kafka topic, schema, Bronze/Silver/Gold.
+- [docs/cloud-experiments.md](docs/cloud-experiments.md): chạy và đo trên AWS; kết quả: [docs/cloud-results.md](docs/cloud-results.md).
+- [docs/testing.md](docs/testing.md), [docs/adr/](docs/adr/README.md).
+
+Không commit `.env`, chứng chỉ, Terraform state, dữ liệu sinh ra hay checkpoint.
