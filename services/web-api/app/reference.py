@@ -34,6 +34,7 @@ class Block:
     field_capacity_pct: float
     wilting_point_pct: float
     soil_type: str = ""
+    node_id: str = ""
 
     @property
     def short(self) -> str:
@@ -142,6 +143,7 @@ def load_reference(ref_dir: Path) -> Reference:
                 field_capacity_pct=float(item["field_capacity_pct"]),
                 wilting_point_pct=float(item["wilting_point_pct"]),
                 soil_type=item.get("soil_type", ""),
+                node_id=item.get("node_id", ""),
             )
     varieties = {item["code"]: item for item in read("varieties.json")["varieties"]}
     season = read("season.json") if (ref_dir / "season.json").is_file() else {}

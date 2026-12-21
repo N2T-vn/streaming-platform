@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.live import LiveHub, normalize  # noqa: E402
+from app.live import LiveHub, Registry, normalize, rejection_reason  # noqa: E402
 
 
 def soil(event_id: str, block: str, measured_at: str, moisture: float, sent_at: str = "2026-01-10T08:00:00+07:00") -> bytes:
@@ -84,3 +84,65 @@ def test_unparsable_message_is_counted_not_raised():
     hub = LiveHub(clock=Clock(1768006800.0))
     assert hub.ingest_raw("soil-readings", b"{not json", None, None) is None
     assert hub.counters["unparsed"] == 1
+
+
+REGISTRY = Registry(
+    stations={"DT-TMU-01": "WS-DT-TMU-01", "DT-CLA-02": "WS-DT-CLA-02"},
+    blocks={"DT-TMU-01-B01": ("DT-TMU-01", "SN-DT-TMU-01-B01"), "DT-CLA-02-B01": ("DT-CLA-02", "SN-DT-CLA-02-B01")},
+)
+
+
+def with_fields(raw: bytes, **fields) -> bytes:
+    payload = json.loads(raw)
+    payload.update(fields)
+    return json.dumps(payload).encode()
+
+
+def test_spoofed_message_never_reaches_the_spoofed_farm():
+    """A gateway (DT-CLA-02) publishing a reading that claims DT-TMU-01: not stored, not pushed."""
+    async def scenario():
+        hub = LiveHub(clock=Clock(1768006800.0), registry=REGISTRY)
+        loop = asyncio.get_running_loop()
+        victim = hub.subscribe(loop, "DT-TMU-01")
+        everyone = hub.subscribe(loop, None)
+        spoofed = with_fields(soil("s1", "DT-TMU-01-B01", "2026-01-10T08:00:00+07:00", 5.0),
+                              ingest_client_id="DT-CLA-02")
+        assert hub.ingest_raw("soil-readings", spoofed, b"DT-TMU-01-B01", None) is None
+        await asyncio.sleep(0)
+        assert victim.empty() and everyone.empty()
+        assert hub.farm_snapshot("DT-TMU-01")["soil"] == {}
+        assert hub.counters["rejected"] == 1 and hub.rejections["ingest_client_mismatch"] == 1
+        genuine = with_fields(soil("g1", "DT-TMU-01-B01", "2026-01-10T08:00:00+07:00", 31.0),
+                              ingest_client_id="DT-TMU-01")
+        assert hub.ingest_raw("soil-readings", genuine, b"DT-TMU-01-B01", None) is not None
+        message = await asyncio.wait_for(victim.get(), 1)
+        assert message["event"]["values"]["soil_moisture_pct"] == 31.0
+
+    asyncio.run(scenario())
+
+
+def test_registry_and_schema_checks_match_s2():
+    ok = json.loads(soil("e1", "DT-TMU-01-B01", "2026-01-10T08:00:00+07:00", 31.0))
+    assert rejection_reason("soil-readings", ok, REGISTRY) is None
+    cases = {
+        "unsupported_schema_version": dict(schema_version="2.0"),
+        "missing_event_id": dict(event_id=None),
+        "unrecognized_farm": dict(farm_id="DT-XXX-99"),
+        "unrecognized_block_or_farm": dict(block_id="DT-CLA-02-B01"),
+        "unrecognized_node": dict(node_id="SN-DT-CLA-02-B01"),
+        "missing_or_invalid_event_time": dict(measured_at="yesterday"),
+    }
+    for reason, fields in cases.items():
+        assert rejection_reason("soil-readings", {**ok, **fields}, REGISTRY) == reason, reason
+    weather = {"schema_version": "1.0", "event_id": "w1", "farm_id": "DT-TMU-01", "station_id": "WS-DT-CLA-02",
+               "observed_at": "2026-01-10T08:00:00+07:00"}
+    assert rejection_reason("weather-readings", weather, REGISTRY) == "unrecognized_station"
+
+
+def test_same_event_id_on_two_farms_is_not_a_duplicate():
+    hub = LiveHub(clock=Clock(1768006800.0), registry=REGISTRY)
+    a = soil("same", "DT-TMU-01-B01", "2026-01-10T08:00:00+07:00", 31.0)
+    b = soil("same", "DT-CLA-02-B01", "2026-01-10T08:00:00+07:00", 33.0)
+    assert hub.ingest_raw("soil-readings", b, None, None) is not None
+    assert hub.ingest_raw("soil-readings", a, None, None) is not None
+    assert hub.counters["duplicates"] == 0 and list(hub.farm_snapshot("DT-TMU-01")["soil"]) == ["DT-TMU-01-B01"]

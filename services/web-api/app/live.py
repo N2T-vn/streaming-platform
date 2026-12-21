@@ -1,10 +1,17 @@
 """Live data: a Kafka consumer thread feeding an in-memory hub that pushes to SSE clients.
 
 The consumer reads the three input topics (the raw stream, before S2 validates
-it), keeps the latest reading of each block and weather station, drops
-duplicates by event_id (MQTT QoS 1 may deliver twice) and forwards every new
-event to the browsers connected to /api/stream. It never writes anywhere: the
-lakehouse on S3 stays the source of truth, written only by Spark.
+it). Before anything reaches a browser, each message goes through the same
+structural checks as S2 (rejection_reason): schema version, event ID, a farm
+known to the registry, a block/node/station that belongs to that farm, and the
+gateway identity added by the IoT Rule (ingest_client_id must equal farm_id).
+A message that fails is counted and dropped, so a gateway cannot put data on
+another farm's page. The hub keeps the latest reading of each block and weather
+station, drops duplicates by topic:farm_id:event_id (MQTT QoS 1 may deliver
+twice) and forwards every new event to the browsers connected to /api/stream.
+Out-of-range values are shown with a flag, as S2 keeps them in Silver with
+measurement_valid = false. It never writes anywhere: the lakehouse on S3 stays
+the source of truth, written only by Spark.
 """
 
 from __future__ import annotations
@@ -15,7 +22,8 @@ import logging
 import socket
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -39,6 +47,51 @@ RANGES = {
 SOIL_FIELDS = ("soil_moisture_pct", "soil_temp_c", "soil_ec_ds_m", "battery_v", "rssi_dbm")
 WEATHER_FIELDS = ("air_temp_c", "air_rh_pct", "rain_mm", "wind_speed_ms", "solar_rad_wm2")
 TIME_FIELD = {"soil-readings": "measured_at", "weather-readings": "observed_at", "farm-activities": "performed_at"}
+
+
+SCHEMA_VERSION = "1.0"
+
+
+@dataclass(frozen=True)
+class Registry:
+    """Trusted catalogue of farms, blocks, nodes and stations (data/reference), as used by S2."""
+
+    stations: dict[str, str] = field(default_factory=dict)  # farm_id -> station_id
+    blocks: dict[str, tuple[str, str]] = field(default_factory=dict)  # block_id -> (farm_id, node_id)
+
+    @classmethod
+    def from_reference(cls, reference: Any) -> "Registry":
+        stations = {farm.farm_id: farm.station_id for farm in reference.farms.values()}
+        blocks = {block.block_id: (block.farm_id, block.node_id)
+                  for farm in reference.farms.values() for block in farm.blocks.values()}
+        return cls(stations=stations, blocks=blocks)
+
+
+def rejection_reason(topic: str, payload: dict, registry: Registry | None) -> str | None:
+    """Why a raw message must not be shown, mirroring S2's structural_error; None if it may be."""
+    farm_id = payload.get("farm_id")
+    if payload.get("schema_version") != SCHEMA_VERSION:
+        return "unsupported_schema_version"
+    if not payload.get("event_id"):
+        return "missing_event_id"
+    if not isinstance(farm_id, str) or not farm_id:
+        return "missing_farm_id"
+    if registry is not None and farm_id not in registry.stations:
+        return "unrecognized_farm"
+    client = payload.get("ingest_client_id")
+    if client is not None and client != farm_id:
+        return "ingest_client_mismatch"  # a gateway publishing data that claims another farm
+    if _parse_time(payload.get(TIME_FIELD[topic])) is None:
+        return "missing_or_invalid_event_time"
+    if registry is not None:
+        block = registry.blocks.get(payload.get("block_id"))
+        if topic in ("soil-readings", "farm-activities") and (block is None or block[0] != farm_id):
+            return "unrecognized_block_or_farm"
+        if topic == "soil-readings" and payload.get("node_id") != block[1]:
+            return "unrecognized_node"
+        if topic == "weather-readings" and payload.get("station_id") != registry.stations[farm_id]:
+            return "unrecognized_station"
+    return None
 
 
 def _parse_time(value: Any) -> float | None:
@@ -115,7 +168,8 @@ class LiveHub:
     """Thread-safe store of the latest live readings plus the SSE subscriber list."""
 
     def __init__(self, live_window_seconds: int = 1800, idle_seconds: int = 120,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, registry: Registry | None = None):
+        self.registry = registry
         self.live_window = live_window_seconds
         self.idle_seconds = idle_seconds
         self.clock = clock
@@ -126,7 +180,8 @@ class LiveHub:
         self._recent: deque[dict] = deque(maxlen=500)
         self._arrivals: deque[tuple[float, str, str | None]] = deque(maxlen=100_000)
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue, str | None]] = []
-        self.counters = {"received": 0, "duplicates": 0, "flagged": 0, "unparsed": 0}
+        self.counters = {"received": 0, "duplicates": 0, "flagged": 0, "unparsed": 0, "rejected": 0}
+        self.rejections: Counter[str] = Counter()
         self.last_message_at: float | None = None
         self.state = "disabled"
         self.detail = "Kafka consumer chưa chạy"
@@ -147,6 +202,14 @@ class LiveHub:
         except (UnicodeDecodeError, json.JSONDecodeError):
             payload = None
         key_text = key.decode("utf-8", "replace") if isinstance(key, bytes) else key
+        if isinstance(payload, dict) and topic in TIME_FIELD:
+            reason = rejection_reason(topic, payload, self.registry)
+            if reason is not None:
+                with self._lock:
+                    self.counters["rejected"] += 1
+                    self.rejections[reason] += 1
+                    self.last_message_at = now
+                return None
         event = normalize(topic, payload, key_text, kafka_time_ms, now) if isinstance(payload, dict) else None
         if event is None:
             with self._lock:
@@ -160,7 +223,7 @@ class LiveHub:
         with self._lock:
             event_id = event.get("event_id")
             if event_id:
-                dedup_key = f"{event['topic']}:{event_id}"
+                dedup_key = f"{event['topic']}:{event['farm_id']}:{event_id}"
                 if dedup_key in self._seen:
                     self.counters["duplicates"] += 1
                     return None
@@ -233,6 +296,7 @@ class LiveHub:
                 "events_last_60s": len(recent),
                 "per_topic_last_60s": per_topic,
                 "counters": dict(self.counters),
+                "rejections": dict(self.rejections),
                 "subscribers": len(self._subscribers),
                 "server_time": now,
             }

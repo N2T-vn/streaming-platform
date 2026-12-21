@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from . import lakehouse as lh
 from . import region as rg
 from .config import Settings, load_settings
-from .live import KafkaFeed, LiveHub
+from .live import KafkaFeed, LiveHub, Registry
 from .reference import Reference, load_reference
 
 log = logging.getLogger("agristream.web")
@@ -46,7 +46,8 @@ class State:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.reference: Reference = load_reference(settings.reference_dir)
-        self.hub = LiveHub(settings.live_window_seconds, settings.idle_seconds)
+        self.hub = LiveHub(settings.live_window_seconds, settings.idle_seconds,
+                           registry=Registry.from_reference(self.reference))
         self.lake: lh.Lakehouse | None = None
         self.lake_error: str | None = None
         try:

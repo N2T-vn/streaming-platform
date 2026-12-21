@@ -49,7 +49,8 @@ def test_live_falls_back_to_recent_silver_then_prefers_the_stream(client):
 
     hub = client.app.state.agri.hub
     hub.ingest_raw("soil-readings", json.dumps({
-        "event_id": "live-1", "farm_id": "DT-TMU-01", "block_id": "DT-TMU-01-B01",
+        "schema_version": "1.0", "event_id": "live-1", "node_id": "SN-DT-TMU-01-B01",
+        "farm_id": "DT-TMU-01", "block_id": "DT-TMU-01-B01",
         "measured_at": "2026-01-10T09:00:00+07:00", "soil_moisture_pct": 22.0, "soil_temp_c": 30.0,
         "soil_ec_ds_m": 0.6, "battery_v": 4.0, "rssi_dbm": -90,
     }), b"DT-TMU-01-B01", None)
