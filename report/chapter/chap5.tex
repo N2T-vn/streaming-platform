@@ -1,0 +1,259 @@
+This chapter follows the data through the system -- ingestion, transport, processing, storage and use -- and then
+describes the deployment and the security model.
+
+\section{Ingestion: farm gateways and AWS IoT Core}\label{sec:impl-ingestion}
+Every farm is one IoT \emph{thing}. Its name is the farm ID and is also the MQTT client ID. The certificate is issued
+from a certificate signing request, so the private key never leaves the farm (in the experiments, the test machine).
+
+\textbf{IoT policy.} One policy is attached to all gateway certificates. It uses the policy variable
+\texttt{\$\{iot:Connection.Thing.ThingName\}}: a gateway may connect only with the client ID of its own thing, and may
+publish only below its own farm's topic (Listing~\ref{lst:policy}). The same policy is attached to each registered gateway certificate.
+
+\begin{lstlisting}[float=htbp,language=json,caption={IoT policy shared by all farm gateways (account ID replaced).},label={lst:policy}]
+{ "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "iot:Connect",
+      "Resource": "arn:aws:iot:ap-southeast-1:<account>:client/${iot:Connection.Thing.ThingName}",
+      "Condition": { "Bool": { "iot:Connection.Thing.IsAttached": "true" } } },
+    { "Effect": "Allow", "Action": "iot:Publish",
+      "Resource": "arn:aws:iot:ap-southeast-1:<account>:topic/agristream/${iot:Connection.Thing.ThingName}/*" } ] }
+\end{lstlisting}
+
+\textbf{Rules.} One rule per stream selects the messages of all farms and adds two fields taken from IoT Core itself,
+the authenticated client ID and the receive time (Figure~\ref{fig:rule}):
+\begin{center}\small
+\texttt{SELECT *, clientid() AS ingest\_client\_id, timestamp() AS iot\_received\_at\_ms FROM 'agristream/+/soil-readings'}
+\end{center}
+The action writes the message to the Kafka topic of the same name, keyed by \texttt{block\_id} (soil and activities)
+or \texttt{farm\_id} (weather), through a VPC destination whose network interfaces sit in the private subnets
+(Figure~\ref{fig:destination}). If the action fails, an error action stores the message under
+\texttt{s3://<bucket>/iot-errors/<stream>/}, where it can be found and replayed. The error action is not a guarantee:
+if it fails as well, the message is lost, so the evaluation also counts failed rule actions in CloudWatch.
+
+\reportfigure[0.95\linewidth]{image/iot-rule-sql.png}{An IoT rule: topic filter, SQL statement adding the
+gateway identity and the receive time.}{fig:rule}{}
+\reportfigure[0.95\linewidth]{image/iot-destination.png}{The IoT VPC destination used by the Kafka action.}{fig:destination}{}
+
+\section{Transport: Kafka topics and the two broker variants}\label{sec:impl-transport}
+Both variants use the same three topics: \texttt{soil-readings} (6 partitions, key \texttt{block\_id}),
+\texttt{weather-readings} (3 partitions, key \texttt{farm\_id}) and \texttt{farm-activities} (3 partitions, key
+\texttt{block\_id}). Keys keep the readings of one plot or one station in order. Automatic topic creation is disabled.
+Two consumer groups read the topics independently: S1, which keeps its offsets in its checkpoint, and the web
+backend, which reads from the latest offset for the live view. Adding the second consumer does not change what S1
+receives. S1 writes the Kafka input stream to the lakehouse in Delta transactions, keeping repeated deliveries in Bronze.
+
+Table~\ref{tab:broker-variants} compares the two broker variants. They share the topic layout and processing design. Broker placement, authentication and operations differ.
+
+\begin{table}[htbp]\centering\small
+\caption{The two broker variants.}\label{tab:broker-variants}
+\begin{tabularx}{\textwidth}{lYY}
+\hline
+& Option A: Apache Kafka on EC2 & Option B: Amazon MSK \\
+\hline
+Broker & 1 $\times$ t3.small, Kafka in KRaft mode, 20 GB gp3 & 2 $\times$ kafka.t3.small in two AZs, Kafka 3.9, 2 $\times$ 10 GB \\
+Placement & public subnet, no inbound from the Internet & private subnets \\
+Replication & factor 1 & factor 2 \\
+IoT Core $\rightarrow$ broker & SASL\_SSL on port 9094 with SCRAM; certificate authority created on the instance, truststore passed to IoT Core through Secrets Manager & SASL/SCRAM on port 9096; secret in Secrets Manager encrypted with a customer-managed KMS key \\
+Spark, web $\rightarrow$ broker & plaintext on port 9092, open only to the Spark security group & IAM authentication on port 9098, using the instance role \\
+Operations & installed and configured at first boot by script & managed by AWS \\
+\hline
+\end{tabularx}
+\end{table}
+
+The broker security group of option A (Figure~\ref{fig:broker-sg}) admits port 9094 only from the security group of
+the IoT network interfaces and port 9092 only from the Spark instance. Figure~\ref{fig:msk} shows the MSK cluster of
+option B with its two brokers and the topics.
+
+\reportfigure[0.95\linewidth]{image/kafka-ec2-broker-sg.png}{Option A: inbound rules of the Kafka broker.}{fig:broker-sg}{}
+\reportfigure[0.95\linewidth]{image/msk-cluster.png}{Option B: the MSK cluster (Kafka 3.9.x, two brokers) and its
+topics.}{fig:msk}{}
+
+\section{Processing pipeline}\label{sec:impl-processing}
+Four Spark jobs run on one EC2 instance in Docker containers. Each Delta table has exactly one writer job.
+
+\subsection{S1 -- Kafka to Bronze (streaming)}
+S1 stores every Kafka record in \texttt{bronze/events}, including repeated deliveries. The payload is the value
+received from Kafka after enrichment by the IoT rule. S1 stores it with the topic, partition, offset, Kafka
+timestamp, key, ingestion timestamp, and the event ID and schema version extracted from the payload.
+The processing-time trigger is 10 seconds. Recovery uses the S3 checkpoint and requires the referenced Kafka
+offsets to remain available.
+
+\subsection{S2 -- Bronze to Silver and Quarantine (streaming)}
+S2 reads Bronze as a stream and derives the tenant from the farm registry. It applies the checks in
+Table~\ref{tab:quarantine} and sends structurally invalid rows to Quarantine. Structurally valid rows with invalid
+measurements remain eligible for Silver with \texttt{measurement\_valid = false}. The valid branch uses
+\texttt{dropDuplicates} on \texttt{topic:event\_id} with a two-hour event-time watermark. Event time is outside the
+deduplication key, so the watermark can exclude late events without bounding deduplication state to two hours.
+Silver and Quarantine use separate checkpoints and a 10-second processing-time trigger. Delta transaction
+identifiers (\texttt{txnAppId}, \texttt{txnVersion}) make writes idempotent per table when Spark retries a batch
+with the same checkpoint. Section~\ref{sec:limitations} lists the evaluation limits.
+
+\begin{table}[htbp]\centering\small
+\caption{Checks of S2, in order.}\label{tab:quarantine}
+\small
+\begin{tabularx}{\textwidth}{lY}
+\hline
+Outcome & Reasons \\
+\hline
+Quarantine & \texttt{invalid\_json\_or\_missing\_event\_id}, \texttt{unsupported\_schema\_version}, \texttt{missing\_farm\_id},
+\texttt{unrecognized\_farm}, \textbf{\texttt{ingest\_client\_mismatch}}, \texttt{unrecognized\_block\_or\_farm}, \texttt{unrecognized\_node}, \texttt{unrecognized\_station},
+\texttt{missing\_activity\_id}, \texttt{missing\_or\_invalid\_event\_time}, \texttt{unsupported\_activity\_type} \\
+Silver, flagged & out-of-range soil moisture, soil temperature, EC, battery, RSSI, air temperature, humidity, rain,
+wind or solar radiation. Missing values flag soil moisture, soil temperature, EC, air temperature, humidity or rain \\
+Silver & all checks passed; duplicates removed \\
+\hline
+\end{tabularx}
+
+\smallskip\footnotesize S2 checks \texttt{ingest\_client\_id} when present and flags a mismatch with the farm in the payload.
+\end{table}
+
+\subsection{B1 -- Silver to Gold (batch)}
+B1 is scheduled every 60 seconds and waits for both Silver sensor tables to exist. It aggregates soil readings
+per block-hour and weather per farm-hour. Each matching block-hour carries the farm-hour weather aggregate, which
+B2 counts once when reducing to daily values. B1 adds completeness, variety, days after sowing and crop stage.
+It raises \textbf{drought at flowering} after two consecutive hours below the drought threshold during flowering
+or capsule formation, with critical severity when moisture is below the wilting point at detection. It raises
+\textbf{waterlogging} after three consecutive hours at or above the waterlogging threshold, with critical severity
+on poorly drained plots. Each episode receives one deterministic alert ID. B1 overwrites its output tables, so
+rerunning against the same inputs produces the same metrics and alerts.
+
+\subsection{B2 -- Gold to region\_daily (batch)}
+B2 is scheduled every 300 seconds. It builds one row per day represented in Gold, or one row from reference data
+while Gold is empty. It produces planted area, farm counts, sowing progress, variety and stage shares, harvest
+and yield estimates, moisture risk, weather, seven-day alerts, and a district table.
+
+B2 applies minimum-farm and area-dominance checks to the reference and daily reporting cohorts. The job default
+is three farms, and both Terraform deployments use two. The dominance threshold is 70\% of the cohort's area.
+The district table uses the reference cohort for each district. B2 rounds areas to 0.5~ha, shares to 5\%,
+temperatures to 0.5~\textdegree C and rain to 1~mm. Withheld values are stored as NULL with a reason. The table
+omits farm identifiers and includes coverage counts and completeness separately. Each released statistic can
+use a subset of its cohort, so metric-level contributor checks remain future work.
+
+\section{Storage: the lakehouse on Amazon S3}\label{sec:impl-storage}
+Table~\ref{tab:tables} lists the Delta tables. Each deployment writes below its own prefix
+(\texttt{exp-kafka-ec2/}, \texttt{exp-msk/}) in one bucket (Figure~\ref{fig:s3}). The bucket blocks public access and
+encrypts objects at rest, and the IAM role of the Spark instance may write only below the experiment prefixes. The
+bucket and its lakehouse objects are retained when Terraform removes the deployment. Terraform manages the uploaded application object separately.
+
+\begin{table}[htbp]\centering\small
+\caption{Delta tables of the lakehouse.}\label{tab:tables}
+\begin{tabularx}{\textwidth}{llY}
+\hline
+Table & Writer & Content \\
+\hline
+\texttt{bronze/events} & S1 & raw records with Kafka metadata; never changed \\
+\makecell[l]{\texttt{silver/soil\_readings}\\\texttt{silver/weather\_readings}\\\texttt{silver/farm\_activities}} & S2 & typed, validated, deduplicated records with tenant and quality flags \\
+\texttt{quarantine} & S2 & rejected records with their reason \\
+\texttt{gold/block\_hourly\_metrics} & B1 & hourly metrics per block with crop stage \\
+\texttt{gold/block\_alerts} & B1 & drought and waterlogging alerts \\
+\texttt{gold/region\_daily} & B2 & daily regional figures after disclosure rules \\
+\texttt{checkpoints/} & S1, S2 & streaming progress \\
+\hline
+\end{tabularx}
+\end{table}
+
+\reportfigure[0.95\linewidth]{image/s3-exp-kafka-ec2.png}{Lakehouse prefix of the Kafka-on-EC2 deployment after the
+test runs.}{fig:s3}{}
+
+\section{Web application}\label{sec:impl-web}
+The FastAPI backend reads Kafka for Server-Sent Events (SSE). The current implementation checks schema version,
+event ID, farm, event time, block/node or station membership, and gateway identity when present. It flags
+measurement issues using its own ranges. SSE does not check activity ID or activity type, and four weather
+bounds differ from the Silver checks. The SSE validation was tested locally against the current source. The preserved deployment bundles contain an earlier web backend and therefore do not establish cloud coverage of these checks.
+
+The dashboard is an operator demo reached through AWS Systems Manager port forwarding. Farm selection filters
+the view, and the API accepts a farm selection from the client. Per-user authorization is planned for the next phase.
+Analytics read Silver and Gold through delta-rs. Pipeline diagnostics also read Bronze and Quarantine.
+The regional endpoint reads \texttt{gold/region\_daily}.
+
+\reportfigure[0.85\linewidth]{image/dashboard-region.png}{Earlier regional dashboard preview with synthetic
+January data. The example withholds district figures where the reference cohort has one farm.}{fig:region-page}{}
+
+\section{AI assistant (prototype) and forecasting (design)}\label{sec:impl-chatbot}
+Farm users would rather ask ``is block 2 too dry?'' or ``when is the next fertiliser round due?'' than read
+dashboards. The assistant is a command-line prototype (\texttt{services/agent}) that answers such questions from the
+Gold tables and the reference data. It uses a large language model (LLM) through the OpenAI Chat Completions API with
+function calling (default model \texttt{gpt-4o-mini}, temperature 0). The model never queries data itself: it can
+only call the five read-only tools of Table~\ref{tab:assistant-tools}, and the program runs them and returns the
+results. A question can use up to six model calls. The program returns a limit message if the model keeps requesting tools.
+
+\begin{table}[htbp]\centering\small
+\caption{Tools of the assistant. None of them takes a tenant or farm parameter.}\label{tab:assistant-tools}
+\begin{tabularx}{\textwidth}{lY}
+\hline
+Tool & Returns \\
+\hline
+\texttt{list\_blocks} & the user's farms and blocks with variety, area and sowing date (reference data) \\
+\texttt{get\_block\_status} & the latest hourly metrics of a block, its crop stage and its moisture state against the
+drought and waterlogging thresholds \\
+\texttt{get\_hourly\_history} & up to 168 available hourly values of one metric for a block \\
+\texttt{get\_alerts} & the agronomic alerts of the user's blocks \\
+\texttt{lookup\_protocol} & the steps of the cultivation protocol for a block, with the date each step is due \\
+\hline
+\end{tabularx}
+\end{table}
+
+The CLI fixes the tenant when the operator starts it with \texttt{--farm} or \texttt{--tenant}. The tool schemas
+have no tenant parameter. Gold reads through delta-rs filter on \texttt{tenant\_id} before handing rows to the
+model. The tool layer returns \texttt{forbidden} for unknown or out-of-scope blocks. The prompt asks the model
+to answer in Vietnamese and to use the tools for measurements, units and times. The five tools are read-only.
+Scripted-model tests cover tool arguments and tenant scope.
+
+In Figure~\ref{fig:assistant}, \texttt{gpt-4o-mini} called \texttt{list\_blocks} once and listed seven blocks of
+DT-TMU-01 from local reference data. This run exercised reference-data lookup. Access to Gold and assistant
+answer quality have separate evaluation needs (Section~\ref{sec:plan}).
+
+\reportfigure[0.85\linewidth]{image/assistant-cli.png}{The assistant answering a question (the dotted line is the
+tool call).}{fig:assistant}{}
+
+Soil-moisture forecasting for earlier warnings would use recent moisture, weather, irrigation and crop stage as
+inputs. Simulated data cannot train a useful model, so forecasting remains a design until real data exist.
+
+\section{Infrastructure as code and deployment}\label{sec:impl-iac}
+The infrastructure is written in Terraform as two root configurations, \texttt{kafka-ec2} and \texttt{msk}, that share
+three modules: \texttt{network} (VPC, subnets, security groups and S3 gateway endpoint),
+\texttt{gateway-iot} (things, certificates, policy, rules, VPC destination and IAM role), and
+\texttt{spark-ec2} (instance, IAM role and bootstrap script). The defaults assume an existing S3 bucket, an
+application bundle and gateway CSRs. Terraform runs in CloudShell using the console session credentials.
+The VPC has no NAT gateway. EC2 instances sit in public subnets with no Internet ingress. The Kafka EC2
+security group allows the two internal paths described in Section~\ref{sec:impl-transport}.
+The runbook uses \texttt{bench precheck} after bootstrap to confirm readiness. Table~\ref{tab:resources}
+summarises the resources and Figure~\ref{fig:instances} shows the two instances of option A.
+
+\begin{table}[htbp]\centering\small
+\caption{What each deployment creates.}\label{tab:resources}
+\begin{tabularx}{\textwidth}{lYY}
+\hline
+& \texttt{kafka-ec2} & \texttt{msk} \\
+\hline
+Terraform resources & 50 & 49 \\
+Compute & Spark EC2 t3.large (30 GB) + Kafka EC2 t3.small (20 GB) & Spark EC2 t3.large (30 GB) + MSK 2 $\times$ kafka.t3.small \\
+Secrets & SCRAM credentials, truststore & SCRAM credentials (KMS-encrypted) \\
+Readiness check & \texttt{bench precheck} after instance bootstrap & \texttt{bench precheck} after cluster creation and instance bootstrap \\
+Removal & \texttt{terraform destroy} & \texttt{terraform destroy}, including cluster deletion \\
+\hline
+\end{tabularx}
+\end{table}
+
+\reportfigure[0.95\linewidth]{image/kafka-ec2-instances.png}{Option A: the Kafka broker and the Spark instance.}{fig:instances}{}
+
+\section{Security and tenant isolation}\label{sec:impl-security}
+Table~\ref{tab:security} lists the implemented controls for device ingestion and for the operator deployment.
+
+\begin{table}[H]\centering\small
+\caption{Security layers.}\label{tab:security}
+\begin{tabularx}{\textwidth}{lY}
+\hline
+Layer & Control \\
+\hline
+Device identity & one X.509 certificate per farm gateway; private key stays with the gateway \\
+Ingestion & IoT policy: connect only as the own thing, publish only to the own farm's topic \\
+Provenance & the rule adds the authenticated client ID; S2 quarantines, and the live dashboard drops, a record whose farm differs from it \\
+Tenant & S2 derives the tenant from the registry, never from the payload \\
+Network & broker in private subnets (MSK) or restricted by security groups (Kafka on EC2); no inbound access from the Internet \\
+Identity and access & one IAM role per component (IoT rule, Spark instance); no long-lived access keys \\
+Encryption & TLS for MQTT and for IoT Core to Kafka; S3 and EBS encrypted at rest; secrets in Secrets Manager \\
+Publication & B2 cohort checks and rounding for the operator preview \\
+\hline
+\end{tabularx}
+\end{table}

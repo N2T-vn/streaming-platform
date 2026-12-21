@@ -1,0 +1,79 @@
+\section{Transport conventions}
+\begin{table}[htbp]\centering\small
+\caption{MQTT and Kafka conventions.}\label{tab:contract-transport}
+\begin{tabularx}{\textwidth}{lY}
+\hline
+Item & Convention \\
+\hline
+MQTT topic & \texttt{agristream/\{farm\_id\}/\{stream\}}, stream $\in$ \{\texttt{soil-readings}, \texttt{weather-readings},
+\texttt{farm-activities}\} \\
+Client ID & the name of the gateway's IoT thing (equal to \texttt{farm\_id}) \\
+QoS & 1 (at least once); duplicates are expected \\
+Payload & JSON, UTF-8, one event per message \\
+Kafka topics & same names as the streams; written by the IoT rules \\
+Kafka keys & \texttt{block\_id} for soil readings and activities, \texttt{farm\_id} for weather readings \\
+Common fields & \texttt{schema\_version} = \texttt{"1.0"}, \texttt{event\_id} (UUID), optional \texttt{sent\_at}; timestamps in
+ISO-8601 with time zone \\
+Added by the IoT rule & \texttt{ingest\_client\_id} (\texttt{clientid()}), \texttt{iot\_received\_at\_ms}
+(\texttt{timestamp()}, epoch milliseconds) \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Event fields}
+\begin{table}[htbp]\centering\small
+\caption{Fields of the three streams and their valid ranges.}\label{tab:contract-fields}
+\begin{tabularx}{\textwidth}{lYY}
+\hline
+Stream & Fields & Valid range (outside: flagged in Silver) \\
+\hline
+\texttt{soil-readings} & \texttt{node\_id}, \texttt{farm\_id}, \texttt{block\_id}, \texttt{measured\_at},
+\texttt{soil\_moisture\_pct}, \texttt{soil\_temp\_c}, \texttt{soil\_ec\_ds\_m}, \texttt{battery\_v}, \texttt{rssi\_dbm} &
+moisture 0--100\%, soil temperature 5--60~\textdegree C, EC 0--10~dS/m, battery 2.8--4.2~V, RSSI $-140$ to $-30$~dBm \\
+\texttt{weather-readings} & \texttt{station\_id}, \texttt{farm\_id}, \texttt{observed\_at}, \texttt{air\_temp\_c},
+\texttt{air\_rh\_pct}, \texttt{rain\_mm} (last 15 minutes), \texttt{wind\_speed\_ms}, \texttt{solar\_rad\_wm2} &
+air temperature $-50$ to 60~\textdegree C, humidity 0--100\%, rain 0--150~mm, wind 0--60~m/s, solar 0--1400~W/m\textsuperscript{2} \\
+\texttt{farm-activities} & \texttt{activity\_id}, \texttt{farm\_id}, \texttt{block\_id}, \texttt{activity\_type},
+\texttt{performed\_at}, \texttt{recorded\_at}, \texttt{actor\_id}, \texttt{details} (object), optional \texttt{note} &
+\texttt{activity\_type} $\in$ land\_prep, basal\_fertilizing, sowing, thinning, top\_dressing, irrigation, weeding,
+pest\_scouting, spraying, soil\_test, harvest \\
+\hline
+\end{tabularx}
+\end{table}
+
+The table describes the producer contract. S2 checks that the parsed event ID is present and the event time is
+parseable. It flags missing soil moisture, soil temperature, EC, air temperature, humidity or rain. Missing
+battery, RSSI, wind and solar radiation alone do not trigger the S2 quality flag. \texttt{measured\_at},
+\texttt{observed\_at} and \texttt{performed\_at} are event times; \texttt{sent\_at} is the send time and is used for
+latency only.
+
+\section{Example messages}
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[float=false,language=json,caption={Soil reading.},label={lst:soil}]
+{"schema_version": "1.0", "event_id": "4b0dbb41-8d52-48f1-942c-3fe860e7a113",
+ "node_id": "SN-DT-TMU-01-B03", "farm_id": "DT-TMU-01", "block_id": "DT-TMU-01-B03",
+ "measured_at": "2026-01-10T08:00:00+07:00", "soil_moisture_pct": 27.4, "soil_temp_c": 28.9,
+ "soil_ec_ds_m": 0.62, "battery_v": 3.87, "rssi_dbm": -97}
+\end{lstlisting}
+\end{minipage}
+
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[float=false,language=json,caption={Weather reading.},label={lst:weather}]
+{"schema_version": "1.0", "event_id": "ddd1dfb2-3b98-4ef8-9af6-1a26146d3f31",
+ "station_id": "WS-DT-TMU-01", "farm_id": "DT-TMU-01", "observed_at": "2026-01-10T08:00:00+07:00",
+ "air_temp_c": 27.8, "air_rh_pct": 74, "rain_mm": 0.0, "wind_speed_ms": 2.1, "solar_rad_wm2": 410}
+\end{lstlisting}
+\end{minipage}
+
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[float=false,language=json,caption={Farm activity.},label={lst:activity}]
+{"schema_version": "1.0", "event_id": "aefcfad8-efc8-4849-b3aa-7efe4458a885",
+ "activity_id": "ACT-DT-TMU-01-B03-soil_test", "farm_id": "DT-TMU-01", "block_id": "DT-TMU-01-B03",
+ "activity_type": "soil_test", "performed_at": "2025-11-28T08:00:00+07:00",
+ "recorded_at": "2025-11-28T17:00:00+07:00", "actor_id": "FARMER-017",
+ "details": {"ph": 6.4, "ec_ds_m": 0.55, "organic_matter_pct": 2.8}}
+\end{lstlisting}
+\end{minipage}
+

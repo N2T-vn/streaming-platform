@@ -1,0 +1,45 @@
+\section{IoT platforms for agriculture}
+\textbf{FarmBeats}~\cite{vasisht2017farmbeats} is an end-to-end IoT platform for data-driven agriculture. It collects
+data from soil sensors, cameras and drones through a gateway on the farm, bridges the poor connectivity of rural
+sites with TV white-space links and a gateway that keeps working during outages, and uses a public cloud for
+long-term storage and analytics. It was deployed on two farms for six months. FarmBeats focuses on data collection
+for a single farm and its owner; it does not address several farms that share one platform or a public, aggregated
+view for an authority.
+
+\textbf{WALLeSmart}~\cite{roukh2025wallesmart} is a smart-farming platform hosted on a GDPR-compliant private cloud.
+It combines IoT and other farm data with a Lambda architecture and a plugin system for analytics and decision
+support. It shows that a regional, multi-farm platform is valuable, but it runs on its own infrastructure and keeps a
+batch and a streaming path side by side.
+
+\section{Streaming data architectures}
+The \textbf{Lambda architecture}~\cite{marz2015bigdata} processes the same immutable input twice: a batch layer
+recomputes exact results and a speed layer gives recent, approximate results; a serving layer merges both. Kreps
+criticised the cost of implementing every computation twice and proposed the \textbf{Kappa architecture}: a single
+streaming pipeline over a replayable log, where reprocessing means replaying the log through the same
+code~\cite{kreps2014lambda}. Nkamla Penka et al.\ applied a Kappa architecture to IoT data in smart farming and tuned
+it for memory use and processing speed~\cite{penka2021kappa}.
+
+The \textbf{lakehouse}~\cite{armbrust2021lakehouse} removes the main weakness of Kappa for analytics -- the log is
+not a good long-term analytical store -- by writing the stream into transactional tables on object storage. Raw data
+stay in a Bronze table, so reprocessing starts from the lakehouse instead of depending on the retention of the log,
+and batch jobs read the same tables that the stream writes. AgriStream follows this design: a Kappa-style ingestion
+path into a Delta Lake lakehouse, plus batch aggregation over the cleaned tables.
+
+\section{Summary and gap}
+Table~\ref{tab:related} compares the systems along the properties the sesame problem needs.
+
+\begin{table}[htbp]\centering\small
+\caption{Related systems compared with AgriStream.}\label{tab:related}
+\footnotesize\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.1cm}*{5}{>{\centering\arraybackslash}X}}
+\hline
+System & Several farms on one platform & Public aggregate, disclosure rules & Stream + replayable history & Deployed by code on cloud & Cost evaluated \\
+\hline
+FarmBeats~\cite{vasisht2017farmbeats} & -- & -- & -- & public cloud & -- \\
+WALLeSmart~\cite{roukh2025wallesmart} & yes & -- & Lambda & private cloud & -- \\
+Kappa for smart farming~\cite{penka2021kappa} & -- & -- & Kappa & -- & -- \\
+\textbf{AgriStream} & per-farm ingestion controls & operator preview with cohort checks & Delta lakehouse & Terraform & hourly estimate \\
+\hline
+\end{tabularx}
+\end{table}
+
+AgriStream brings together per-farm ingestion controls, a regional preview, a lakehouse that keeps raw events and two cloud broker deployments with comparable cost estimates for a small, seasonal crop region.

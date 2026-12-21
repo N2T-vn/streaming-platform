@@ -1,0 +1,79 @@
+\documentclass[12pt]{report}
+% \documentclass[a4paper]{report}
+\renewcommand{\baselinestretch}{1.5}
+\input{header}
+\AtBeginDocument{\renewcommand{\contentsname}{Contents}}
+\begin{document}
+\hypersetup{pageanchor=false}
+\input{cover}
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+
+\chapter*{Declaration}
+\addcontentsline{toc}{chapter}{Declaration}
+\input{chapter/Declaration}
+
+\chapter*{Acknowledgments}
+\addcontentsline{toc}{chapter}{Acknowledgments}
+\input{chapter/Acknowledgments}
+
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+\input{chapter/Abstract}
+
+\tableofcontents
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{List of Figures}
+\listoffigures
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{List of Tables}
+\listoftables
+
+\chapter*{List of Abbreviations}
+\addcontentsline{toc}{chapter}{List of Abbreviations}
+\input{chapter/Abbreviations}
+
+\newpage
+\pagenumbering{arabic}
+\chapter{Introduction}
+\label{chap:intro}
+\input{chapter/chap1}
+
+\chapter{Preliminaries}
+\label{chap:background}
+\input{chapter/chap2}
+
+\chapter{Related work}
+\label{chap:related}
+\input{chapter/chap3}
+
+\chapter{Proposed work}
+\label{chap:proposed}
+\input{chapter/chap4}
+
+\chapter{Implementation}
+\label{chap:implementation}
+\input{chapter/chap5}
+
+\chapter{Evaluation}
+\label{chap:evaluation}
+\input{chapter/chap6}
+
+\chapter{Conclusion}
+\label{chap:conclusion}
+\input{chapter/chap7}
+
+\bibliographystyle{plain}
+\bibliography{refs/references}
+
+\appendix
+\renewcommand{\theHchapter}{appendix.\Alph{chapter}}
+\chapter{Data contract}
+\label{app:contract}
+\input{chapter/appendixA}
+
+\end{document}

@@ -1,0 +1,15 @@
+# LaTeX build output (latexmk main.tex)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lol
+*.lot
+*.out
+*.synctex.gz
+*.toc
+_minted*/
+main.pdf

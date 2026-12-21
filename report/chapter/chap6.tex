@@ -1,0 +1,246 @@
+The cloud evaluation measures delivery from the simulated gateways to Silver or Quarantine, silent loss, the
+outcomes of two farm-isolation probes, and latency to Bronze. It also reports sampled resource use and estimates
+the hourly cost of each deployment.
+
+\section{Experiment setup}\label{sec:eval-setup}
+Both deployments ran in the AWS region ap-southeast-1 (Singapore), one after the other, from the same code and with
+identical instance types for everything except the broker (Table~\ref{tab:resources}). A test harness ran in AWS
+CloudShell and acted as the two farm gateways: one MQTT/TLS connection per farm with its own certificate, QoS 1, and
+the topic layout of the data contract. The generator produced synthetic readings of four plots, two on each farm, and of
+the two weather stations, with event times following the wall clock. Before every run the harness verified the deployment
+(certificates, rules, destination, broker, Spark containers, configuration) and refused to
+run on a wrong configuration. Section~\ref{sec:structure} links to the source and the MSK demonstration video.
+The analysis uses the run summaries, verifier output, Kafka end offsets and resource samples recorded by the harness.
+
+Table~\ref{tab:scenarios} lists the two scenarios. Every run uses fresh event IDs, so no event of a run can be mistaken
+for an event of an earlier run.
+
+\begin{table}[htbp]\centering\small
+\caption{Test scenarios, identical for both deployments.}\label{tab:scenarios}
+\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}p{6.2cm}Y}
+\hline
+Scenario & Load & What it shows \\
+\hline
+smoke & 300 messages, 5 msg/s for 60 s & delivery from gateway to Silver and observed loss \\
+security & 300 messages, 5 msg/s for 60 s; about 10\% of them published by the \emph{other} farm's gateway with a payload
+claiming the first farm; plus two probes & outcomes of two IoT policy probes and the S2 provenance check \\
+\hline
+\end{tabularx}
+\end{table}
+
+The two probes of the security scenario are: (a) the gateway of DT-TMU-01 publishes to the topic of DT-CLA-02, and
+(b) the certificate of DT-TMU-01 connects with a client ID that is not its thing name.
+
+\section{Metrics and method}
+The harness creates a per-event manifest containing the event ID, stream, expected outcome and PUBACK status.
+The verifier classifies IDs using Bronze, Silver and Quarantine, with Quarantine taking precedence if an ID is
+found in both output tables. The archives contain aggregate classifications. The current verifier does not
+establish that Silver and Quarantine are mutually exclusive for each ID or check the output farm, tenant and topic
+against the manifest. Kafka observations come from the difference in end offsets before and after each run.
+\begin{itemize}
+  \item \textbf{Delivery (\%)}: the fraction of scenario IDs found in the lakehouse, excluding denied probes. All found IDs in these runs were classified as Silver or Quarantine.
+  \item \textbf{Silent loss}: events that were acknowledged but are in no table and not in the error store
+        \texttt{iot-errors/}.
+  \item \textbf{Wrong S2 outcome}: events whose final table or quarantine reason differs from the expected one.
+  \item \textbf{Latency per hop}, measured on the first copy of each event in Bronze: send $\rightarrow$ IoT Core
+        (\texttt{sent\_at} to \texttt{iot\_received\_at\_ms}), IoT Core $\rightarrow$ Kafka (to the Kafka timestamp),
+        Kafka $\rightarrow$ Bronze (to \texttt{ingested\_at}), and send $\rightarrow$ Bronze. Per-hop timings depend on the source clocks. Kafka $\rightarrow$ Bronze includes the 10-second trigger of S1.
+  \item \textbf{Processed after}: elapsed time from the end of publication to the first poll in which the
+        expected number of events was observed in Silver or Quarantine. The harness waits 20 seconds between
+        successive checks after each check returns. The final two observations were 26--32 seconds apart.
+  \item \textbf{CPU}: maximum utilisation from the CloudWatch query window, which extends before and after
+        each run, plus per-container samples.
+  \item \textbf{Cost}: listed on-demand rates and the pricing assumptions in Section~\ref{sec:eval-cost}.
+\end{itemize}
+
+\section{Results}
+The harness marked all four runs as passed. Table~\ref{tab:results} reports the archived counts separately, because the pass flag alone does not require all planned PUBACKs or both probe denials.
+
+\begin{table}[htbp]\centering\small
+\caption{Delivery and verifier outcomes for 300 scenario messages per run.}\label{tab:results}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccccc}
+\hline
+Deployment & Scenario & PUBACK & \makecell{Kafka offset\\increase} & Delivery & \makecell{Silent\\loss} & \makecell{Wrong S2\\outcome} & \makecell{Rule action\\failures} \\
+\hline
+Kafka on EC2 & smoke & 300 & 300 & 100\% & 0 & 0 & 0 \\
+Kafka on EC2 & security & 300 & 300 & 100\% & 0 & 0 & 0 \\
+Amazon MSK & smoke & 300 & 300 & 100\% & 0 & 0 & 0 \\
+Amazon MSK & security & 300 & 300 & 100\% & 0 & 0 & 0 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{End-to-end delivery and data loss}
+In each run, IoT Core acknowledged all 300 scenario messages and the summed Kafka end offsets advanced by 300.
+The verifier found all 300 expected IDs in Bronze and classified them as Silver or Quarantine. It reported
+zero silent losses and zero unexpected classifications. CloudWatch reported zero Kafka rule-action failures,
+and the error-store check found no objects written during the run windows. In each smoke run the verifier
+observed one Silver row per event. The results support the NFR1 target for the four 60-second runs at 5 messages
+per second with on-time events and no injected failures.
+
+\reportfigure[\linewidth]{image/run-smoke-kafka-ec2.png}{Smoke run on Kafka on EC2: precheck, publication, progress of
+Bronze and Silver, and the final check.}{fig:smoke}{}
+
+\subsection{Farm isolation}
+IoT Core refused both probes in both deployments. The cross-farm publish received no PUBACK and the connection
+closed. The connection with a foreign client ID closed before CONNACK. In the tables checked, the verifier found
+no record for the denied publish probe and classified 34 of 34 and 20 of 20 provenance mismatches as Quarantine
+with reason \texttt{ingest\_client\_mismatch}. The counts vary because mismatches were sampled at a probability of
+10\%. These observations apply to the specific ingestion and provenance checks exercised by the probes. Web user
+authorization and metric-level regional disclosure were outside this evaluation.
+
+\begin{table}[htbp]\centering\small
+\caption{Security scenario: expected and observed outcomes.}\label{tab:isolation}
+\begin{tabularx}{\textwidth}{Ycc}
+\hline
+Check & Kafka on EC2 & Amazon MSK \\
+\hline
+Publish to another farm's topic & denied, connection closed & denied, connection closed \\
+Connect with a foreign client ID & refused & refused \\
+Denied publish probe observed in Bronze, Silver or Quarantine & no & no \\
+Message from the wrong gateway quarantined (\texttt{ingest\_client\_mismatch}) & 34 / 34 & 20 / 20 \\
+Regular messages $\rightarrow$ Silver & 266 / 266 & 280 / 280 \\
+\hline
+\end{tabularx}
+\end{table}
+
+\reportfigure[\linewidth]{image/run-security-kafka-ec2.png}{Security run on Kafka on EC2: both probes denied, all
+messages accounted for.}{fig:security}{}
+
+\subsection{Latency}
+The median send-to-IoT time was about 5~ms. The median IoT-to-Kafka time was 15--25~ms and the largest observed
+95th percentile for that hop was 69~ms. Kafka-to-Bronze accounted for most of the measured latency, with medians
+of 8.0--10.3~s and 95th percentiles of 18.7--37.3~s. This hop includes S1's 10-second trigger interval. Both
+deployments met the NFR3 target of a 95th percentile below one minute in the tested runs. PUBACK latency at
+the gateways was 27--30~ms at the 95th percentile.
+
+\begin{table}[htbp]\centering\small
+\caption{Latency per hop, median / 95th percentile (seconds), 300 events per run. ``Processed after'' is the time
+from the end of publication to the first poll observing all 300 expected events in Silver or Quarantine.}\label{tab:latency}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccccc}
+\hline
+Deployment & Scenario & \makecell{Send $\rightarrow$\\IoT} & \makecell{IoT $\rightarrow$\\Kafka} & \makecell{Kafka $\rightarrow$\\Bronze} & \makecell{Send $\rightarrow$\\Bronze} & \makecell{Processed\\after (s)} \\
+\hline
+Kafka on EC2 & smoke & 0.005 / 0.008 & 0.025 / 0.069 & 8.9 / 24.5 & 8.9 / 24.5 & 121 \\
+Kafka on EC2 & security & 0.005 / 0.010 & 0.015 / 0.038 & 8.0 / 37.3 & 8.0 / 37.3 & 159 \\
+Amazon MSK & smoke & 0.005 / 0.009 & 0.023 / 0.036 & 10.3 / 23.5 & 10.3 / 23.5 & 137 \\
+Amazon MSK & security & 0.005 / 0.007 & 0.022 / 0.058 & 9.4 / 18.7 & 9.5 / 18.7 & 149 \\
+\hline
+\end{tabular}
+\end{table}
+
+The first complete Silver-or-Quarantine observation occurred 121--159 seconds after publication ended.
+The web live view consumes Kafka directly. Its latency was outside this measurement.
+
+\subsection{Resource use}\label{sec:eval-cpu}
+Spark EC2 reached 98.8--99.9\% CPU in the sampled windows. Broker readings were about 2\% on EC2 and
+6.8--17.6\% on MSK. B1 and S2 had the highest mean container CPU samples across the runs.
+
+\begin{table}[htbp]\centering\small
+\caption{Maximum CPU utilisation in the CloudWatch windows (1-minute samples).}\label{tab:cpu}
+\begin{tabular}{llcc}
+\hline
+Deployment & Scenario & Spark EC2 (t3.large, 2 vCPU) & Broker \\
+\hline
+Kafka on EC2 & smoke & 98.8\% & 2.0\% (t3.small) \\
+Kafka on EC2 & security & 99.8\% & 2.0\% (t3.small) \\
+Amazon MSK & smoke & 99.9\% & 17.6\% (kafka.t3.small) \\
+Amazon MSK & security & 99.9\% & 6.8\% (kafka.t3.small) \\
+\hline
+\end{tabular}
+\end{table}
+
+Four Spark drivers and the web backend share two vCPUs. CPU contention is a hypothesis for the Kafka-to-Bronze
+latency tail. An experiment isolating the batch jobs would help establish the cause. The CloudWatch samples
+do not establish capacity for either tier. For the cost sensitivity of an unlimited Linux t3.large, continuously
+using both vCPUs at 100\% would consume about $2 \times 0.7$ surplus vCPU-hours per hour above the 30\% baseline.
+At 0.05~USD per surplus vCPU-hour, this is about 0.07~USD/h if the surplus is billed~\cite{aws_t3_unlimited}.
+The experiment did not measure a surplus-credit charge.
+
+\subsection{Cost}\label{sec:eval-cost}
+Table~\ref{tab:cost} estimates the hourly running rates for ap-southeast-1. Usage-based charges for IoT Core,
+S3, CloudWatch, data transfer and surplus CPU credits are outside the estimate. The archived MSK cost file has
+an incomplete subtotal of 0.1198~USD/h. Adding two brokers at the list rate documented in
+\texttt{docs/cloud-results.md}, 0.0578~USD per broker-hour, gives approximately 0.2354~USD/h. Neither estimate
+uses a measured bill.
+
+\begin{table}[htbp]\centering\small
+\caption{Estimated hourly cost at on-demand list prices, ap-southeast-1 (USD).}\label{tab:cost}
+\begin{tabularx}{\textwidth}{Yrr}
+\hline
+Component & Kafka on EC2 & Amazon MSK \\
+\hline
+Spark EC2 t3.large (0.1056/h) & 0.1056 & 0.1056 \\
+EBS gp3 for Spark, 30 GB (0.096 per GB-month) & 0.0040 & 0.0040 \\
+Kafka EC2 t3.small (0.0264/h) & 0.0264 & -- \\
+EBS gp3 for Kafka, 20 GB & 0.0026 & -- \\
+MSK brokers, 2 $\times$ kafka.t3.small (0.0578/h each) & -- & 0.1156 \\
+MSK storage, 2 $\times$ 10 GB (0.12 per GB-month) & -- & 0.0033 \\
+Secrets Manager (0.40 per secret-month) & 0.0011 & 0.0005 \\
+KMS customer-managed key (1.00 per month) & -- & 0.0014 \\
+Public IPv4 addresses (0.005/h each) & 0.0100 & 0.0050 \\
+\hline
+\textbf{Total per hour} & \textbf{0.150} & \textbf{0.235} \\
+Equivalent per month if run continuously (730 h) & 109 & 172 \\
+Share of the broker in the total & 19\% & 51\% \\
+\hline
+\end{tabularx}
+\end{table}
+
+The estimated running rate for MSK is about 1.6 times that for Kafka on EC2. Broker instances and disks account
+for most of the difference. Public IPv4, Secrets Manager and KMS also differ. The MSK configuration includes
+two managed brokers in two availability zones with replication factor 2. Failover and throughput capacity
+were outside these runs. Teardown ends compute charges. Retained S3 objects still incur storage charges.
+
+\section{Scope of the evidence}\label{sec:eval-scope}
+The cloud runs provide evidence through Silver or Quarantine. The smoke snapshots contained no Gold metric rows
+when the verifier ran. The MSK security snapshot showed the same regional table version and computation timestamp
+as the MSK smoke snapshot. Gold and the regional reduction are covered by the local checks in Table~\ref{tab:scope}.
+
+\begin{table}[htbp]\centering\small
+\caption{What the evaluation establishes.}\label{tab:scope}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.8cm}Y>{\raggedright\arraybackslash}p{2.9cm}}
+\hline
+Property & Evidence & Status \\
+\hline
+Gateway $\rightarrow$ IoT Core $\rightarrow$ Kafka $\rightarrow$ Bronze $\rightarrow$ Silver or Quarantine & cloud runs, both deployments (Table~\ref{tab:results}) & verified \\
+No silent loss, on-time events, no failure & 4 cloud runs, 1,200 messages & verified under these conditions \\
+Wrong topic and foreign client ID refused & security probes & verified \\
+Provenance mismatch classified as Quarantine & verifier output, security runs & observed \\
+Latency to Bronze at 5 msg/s & cloud runs (Table~\ref{tab:latency}) & verified \\
+Records with a duplicate event ID removed by S2 & unit test of the S2 transformation (\texttt{run\_tests.py}) & verified locally \\
+Late events, duplicates across micro-batches, restart of S2 & -- & not tested \\
+Same event ID from two farms; payload carrying its own \texttt{ingest\_client\_id} & -- & not tested \\
+Gold metrics and agronomic alerts & unit tests against the expected output of a reference scenario (\texttt{test\_agronomy.py}) & verified locally \\
+B2 cohort rules and daily reduction & unit tests (\texttt{test\_region.py}) & verified locally \\
+Broker or instance failure (including MSK failover), S3 write errors, replay of the error store & -- & not tested \\
+Sustained throughput and scalability & -- & not tested \\
+Assistant tools scoped to the CLI tenant & scripted-model unit tests and a \texttt{list\_blocks} demo with \texttt{gpt-4o-mini} & verified locally \\
+Current SSE validation and farm filtering & unit tests: provenance mismatch, registry, schema and per-farm subscription & verified locally \\
+Dashboard user accounts and dashboard latency & -- & not built / not measured \\
+Cost from the bill & list prices only (Section~\ref{sec:eval-cost}) & not measured \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Discussion}
+\textbf{Feasibility.} The four runs show that both cloud deployments handled the tested load up to Silver or
+Quarantine. The verifier recorded zero silent losses, and the 95th-percentile latency to Bronze was below one
+minute in each run. The security runs exercised two IoT policy probes and the S2 provenance check.
+
+\textbf{Which broker.} Kafka on EC2 handled the tested workload and had the lower estimated running rate. Its single broker is, however, a single point of failure: messages that IoT Core cannot forward during
+an outage are designed to go to the error store and must then be replayed, a path that was not exercised. Amazon MSK
+provides a more suitable foundation when higher broker availability and less operational effort are needed -- two
+brokers in two availability zones, replication factor 2, brokers managed by AWS -- although its failover behaviour
+was not tested in this project.
+
+\textbf{Scale.} The expected load for a small pilot is below the tested rate of 5 messages per second
+(Section~\ref{sec:problem-def}). The rate was held for one minute. Spark EC2's peak sampled utilisation makes
+the processing tier the first candidate for a sustained-load experiment.
+
+\textbf{Threats to validity.} Publish and connect metrics in CloudWatch cover the account within each query window.
+Per-hop timings depend on clock alignment, and the pipeline completion times are polling observations.
+Section~\ref{sec:limitations} lists the limits of the workload and deployment coverage.

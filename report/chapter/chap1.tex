@@ -1,0 +1,84 @@
+\section{Context}\label{sec:context}
+Vietnamese agriculture is increasingly managed through registered \emph{growing zones}, each identified by a
+growing-area code (Section~\ref{sec:bg-regulation}). Dong Thap province alone has issued 1{,}868 such codes covering
+about 186{,}000~ha~\cite{mae_msvt_dongthap}.
+
+Sesame (\textit{vừng} or \textit{mè}) is a short-cycle crop of the Mekong Delta. An Giang, Can Tho, Dong Thap
+and Long An together grow roughly 7{,}000~ha, about 17\% of the national sesame area~\cite{ias_sesame_mekong}, and a
+Korean-funded project (2025--2027) aims to raise sesame yield and strengthen the value chain in Nghe An and Dong
+Thap~\cite{nnmt_sesame_project_2026}. Sesame zones are \textbf{small and scattered}: cooperatives and farmer groups
+that each farm a few hectares. The province, however, wants \textbf{zone-level} knowledge: how much is planted, which
+varieties, which crop stage, when and how much will be harvested, and where drought or waterlogging threatens the
+crop.
+
+\section{Motivation: why a dedicated data platform}\label{sec:motivation}
+Four properties of the problem call for a streaming data platform rather than spreadsheets or ad-hoc scripts.
+\begin{itemize}
+  \item \textbf{Water decides the yield.} Sesame suffers from drought during flowering and from waterlogging at any
+        stage. Hourly soil moisture per plot, compared with thresholds derived from the plot's soil, gives early
+        warnings (Section~\ref{sec:bg-sesame}).
+  \item \textbf{Two audiences, one data set.} A farm owner needs the data of their own plots in near real time; the
+        authority needs only aggregated, region-wide figures. The same data must serve both without exposing one
+        farm's data to anybody else.
+  \item \textbf{Continuous, imperfect input.} Readings arrive all the time from many gateways over unreliable rural
+        networks. The platform must accept streams, tolerate duplicates and late data, and keep a durable history
+        that can be processed again.
+  \item \textbf{Small, seasonal and multi-party.} A sesame season lasts about four months and involves farms,
+        cooperatives and the provincial authority in different places, which raises the question of where the
+        platform should run: on a self-hosted server, as the HPC Lab does today, or on a public cloud.
+\end{itemize}
+
+\section{Problem statement}\label{sec:problem}
+\textit{Design, build and evaluate a cloud platform that receives sensor and farm-activity streams from many small
+sesame farms of a growing region, stores them durably with per-farm isolation, turns them into agronomic indicators
+and alerts for each farm, and publishes region-level statistics for the authority and the public without revealing
+any single farm's data -- at a cost a pilot region can afford.}
+
+The report answers three questions:
+\begin{enumerate}
+  \item What data must cross the boundary from the farms to the platform, and under which contract? The platform is
+        the \emph{receiving} side (Section~\ref{sec:data-requirements}).
+  \item How are the data transmitted, processed and stored so that the results are correct: no silent loss,
+        duplicates removed, isolation between farms kept (Chapter~\ref{chap:implementation})?
+  \item Where should the platform run -- a self-hosted server, Apache Kafka on cloud virtual machines, or a managed
+        Kafka service -- and what does each option cost (Section~\ref{sec:deploy-options}
+        and Chapter~\ref{chap:evaluation})?
+\end{enumerate}
+
+\section{Objectives and scope}\label{sec:scope}
+The objectives follow the three verbs of the project title -- transmit, store and analyse -- on a cloud platform,
+piloted on sesame:
+\begin{enumerate}[label=O\arabic*]
+  \item \textbf{Transmit:} receive soil, weather and farm-activity streams from farm gateways over an authenticated
+        channel, so that each gateway can send only its own farm's data.
+  \item \textbf{Store:} keep every received message durably in a lakehouse on cloud object storage, with validated,
+        deduplicated tables per stream and a quarantine for rejected records, and without silent loss.
+  \item \textbf{Analyse:} compute hourly agronomic indicators and alerts for each farm, and a daily regional summary
+        with cohort-level disclosure checks.
+  \item \textbf{Run on the cloud:} deploy the platform reproducibly from code, compare a self-managed and a managed
+        Kafka broker, and estimate the hourly cost of each.
+  \item \textbf{Pilot:} demonstrate the platform on the 2025--2026 sesame season of Dong Thap with simulated data.
+\end{enumerate}
+The scope of the specialized project is:
+\begin{itemize}
+  \item \textbf{Delivered:} streaming ingestion through AWS IoT Core; Kafka transport; four Spark jobs (S1, S2, B1,
+        B2); a Delta Lake lakehouse on Amazon S3; an operator web dashboard with a live farm view and a regional
+        preview; Terraform code for two cloud architectures; an experiment harness and its measured results.
+  \item \textbf{Prototype:} a command-line AI assistant for farm users; \textbf{design only:} soil-moisture
+        forecasting (Section~\ref{sec:impl-chatbot}).
+  \item \textbf{Out of scope:} real sensors and field deployment (data are simulated), user accounts and login, a
+        mobile application, production availability targets, and an Amazon Kinesis implementation (discussed only).
+  \item \textbf{Pilot setting:} the Dong Xuan 2025--2026 season in Dong Thap; three registered farms with 20 plots
+        (29.4~ha), two of which send sensor data through their own gateway; two sesame varieties.
+\end{itemize}
+
+\section{Report structure}\label{sec:structure}
+Chapter~\ref{chap:background} introduces sesame cultivation, growing-zone regulation and the data technologies the
+platform builds on. Chapter~\ref{chap:related} reviews related systems. Chapter~\ref{chap:proposed} defines the
+problem, the data the platform must receive and the options for running it. Chapter~\ref{chap:implementation}
+describes the design and implementation. Chapter~\ref{chap:evaluation} evaluates both cloud deployments, and
+Chapter~\ref{chap:conclusion} concludes. Appendix~\ref{app:contract} gives the data contract.
+
+\textbf{Source code and demonstration.} The source code, Terraform configurations and test harness are available at
+\url{https://github.com/N2T-vn/streaming-platform}. A recorded demonstration of the Amazon MSK deployment is available
+at \url{https://drive.google.com/drive/folders/1xjyAbw5oehmWmdbqps89XKuFGz1VFN84}.

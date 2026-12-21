@@ -1,0 +1,19 @@
+Sesame in the Mekong Delta is grown on small, scattered plots. The provincial authority needs region-wide figures --
+planted area, varieties, crop stage, expected harvest and risk -- while each farm needs its own sensor data and
+alerts, and no farm's data may be exposed to others.
+
+This report presents AgriStream, a cloud platform for such a growing region. Farm gateways publish soil, weather
+and activity streams over MQTT to AWS IoT Core, which authenticates each farm with its own certificate and restricts
+it to its own topic; IoT rules add the authenticated gateway identity and forward the streams to Apache Kafka. Spark
+on Amazon EC2 builds a Delta Lake lakehouse on Amazon S3: raw Bronze data, validated and deduplicated Silver data
+with a quarantine for invalid or spoofed messages, hourly Gold metrics with drought and waterlogging alerts, and a
+daily regional table for an operator preview. The dashboard shows live and historical farm data through an
+operator tunnel. An AI command-line prototype provides read-only tools scoped to the selected tenant.
+
+Two cloud deployments, Apache Kafka on EC2 and Amazon MSK, were evaluated with four 60-second runs at 5 messages
+per second. The verifier found all 1,200 acknowledged scenario IDs in Bronze and classified them as Silver or
+Quarantine, with zero silent losses observed. In the two security runs, IoT Core refused both tested probes.
+The verifier classified 34 of 34 and 20 of 20 provenance mismatches as Quarantine. The 95th-percentile latency
+from send to Bronze was 18.7--37.3~s across the four runs. Estimated on-demand running rates were approximately
+0.15~USD/h for Kafka on EC2 and 0.24~USD/h for Amazon MSK. The MSK design uses two managed brokers in separate
+availability zones. Failover and sustained load remain outside the evaluation.

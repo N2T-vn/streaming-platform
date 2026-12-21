@@ -1,0 +1,155 @@
+\usepackage{tcolorbox}
+\usepackage{graphics}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{soul}
+\usepackage{verbatim}
+\usepackage{listings}
+% \usepackage[vietnam,english]{babel}
+ \usepackage[english]{babel}
+% \usepackage{vntex}
+% Times New Roman, 12 pt and the margins below follow the faculty's report guide (GD12.1, 2022).
+\usepackage{fontspec}
+% Times New Roman when installed (Windows); TeX Gyre Termes, a Times clone shipped with TeX Live, elsewhere (e.g. Overleaf)
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{TeX Gyre Termes}}
+\usepackage[normalem]{ulem}
+\usepackage{a4wide,amssymb,epsfig,latexsym,multicol,array,hhline,fancyhdr}
+\usepackage[makeroom]{cancel}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{lastpage}
+\usepackage[lined,boxed,commentsnumbered]{algorithm2e}
+% \usepackage{enumerate} % replaced by enumitem (loaded above); both together break enumerate labels
+\usepackage{array}
+\usepackage{tabularx, caption}
+\usepackage{multirow}
+\usepackage{multicol}
+\usepackage{makecell}
+\usepackage{rotating}
+\usepackage{geometry}
+\geometry{a4paper,left=3cm,right=2cm,top=2cm,bottom=2cm,includeheadfoot,headheight=15pt}
+\usepackage{float}
+\usepackage{setspace}
+\usepackage{matlab-prettifier}
+\usepackage{epsfig}
+\usepackage{tikz}
+\usepackage{color, colortbl}
+\usetikzlibrary{arrows,decorations.pathmorphing,backgrounds}
+\usepackage{hyperref}
+\usepackage[first=0,last=9]{lcg}
+% \usepackage[Bjornstrup]{fncychap}
+\usepackage[Glenn]{fncychap}
+\makeatletter
+% Giảm khoảng cách từ mép trên trang xuống thanh tiêu đề chương (mặc định là 50pt)
+\patchcmd{\@makechapterhead}{\vspace*{50\p@}}{\vspace*{10\p@}}{}{}
+\patchcmd{\@makeschapterhead}{\vspace*{50\p@}}{\vspace*{10\p@}}{}{}
+% Less space below the chapter heading as well (Glenn style: 80pt after numbered, 40pt after unnumbered chapters).
+\patchcmd{\DOTI}{\vskip 80\p@}{\vskip 24\p@}{}{}
+\patchcmd{\DOTIS}{\vskip 40\p@}{\vskip 20\p@}{}{}
+% A page that holds only floats starts them at the top instead of centring them vertically.
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{12pt plus 2fil}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
+% \newcommand{\ra}{\rand0.\arabic{rand}}
+% \sethlcolor{yellow!3!white}
+% \definecolor{Gray}{gray}{0.9}
+
+\hypersetup{urlcolor=blue,linkcolor=black,citecolor=black,colorlinks=true}
+
+%\usepackage{pstcol} % PSTricks with the standard color package
+
+% \lstdefinestyle{mystyle}{
+%     backgroundcolor = \color{backcolour},   
+%     commentstyle = \color{codegreen},
+%     keywordstyle = \color{magenta},
+%     numberstyle = \tiny\color{codegray},
+%     stringstyle = \color{codepurple},
+%     basicstyle = \ttfamily\footnotesize,
+%     breakatwhitespace = false,         
+%     breaklines = true, captionpos = b,                    
+%     keepspaces = true, numbers = left,                    
+%     numbersep = 5pt, showspaces = false,                
+%     showstringspaces = false, showtabs = false, tabsize = 2}
+% \lstset{style=mystyle}
+
+
+\usepackage{eso-pic}
+\newcommand\BackgroundPic{%
+\put(0,0){%
+\parbox[b][\paperheight]{\paperwidth}{%
+\vfill
+\centering
+\includegraphics[width=\paperwidth, height=\paperheight,%
+keepaspectratio]{image/background.png}%
+\vfill
+}}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlength{\emergencystretch}{2em}
+\numberwithin{equation}{section}
+% \numberwithin{figure}{section} % figures are numbered per chapter (5.1, 5.2, ...), like tables and listings
+
+
+% \newtheorem{theorem}{{\bf Theorem}}
+% \newtheorem{property}{{\bf Property}}
+% \newtheorem{proposition}{{\bf Proposition}}
+% \newtheorem{corollary}[proposition]{{\bf Corollary}}
+% \newtheorem{lemma}[proposition]{{\bf Lemma}}
+% \newcommand{\mathcolorbox}[2]{\colorbox{#1}{$\displaystyle #2$}}
+
+% \newtcolorbox{dinhly}[1]{colback=blue!5!white,colframe=blue!75!black,fonttitle=\bfseries,title=#1}
+% \newtcolorbox{smalldinhly}{colback = yellow!5!white,colframe=green!75!black}
+% \newtcolorbox{congthuc}{colback = yellow!5!white, colframe=blue!75!black}
+
+% \AtBeginDocument{\renewcommand*\contentsname{Contents}}
+% \AtBeginDocument{\renewcommand*\refname{References}}
+
+% ---------------------------------------------------------------------------------------------------------------
+% Additions for the AgriStream report
+% ---------------------------------------------------------------------------------------------------------------
+\usepackage{xurl}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+% Figure from image/; a missing file shows a framed placeholder instead of stopping the build.
+\newcommand{\reportfigure}[5][0.95\linewidth]{%
+  \begin{figure}[H]
+    \centering
+    \IfFileExists{#2}{\includegraphics[width=#1]{#2}}{%
+      \fbox{\parbox{0.92\linewidth}{\centering\vspace{1.4cm}\textbf{Missing figure}\\[0.4em]%
+        \texttt{\detokenize{#2}}\\[0.4em]\small #5\vspace{1.4cm}}}}%
+    \caption{#3}
+    \label{#4}
+  \end{figure}
+}
+
+% Values still to be filled in (grey) and items the authors must complete (red).
+\newcommand{\tbd}[1]{\textcolor{gray}{\textit{[#1]}}}
+\newcommand{\todo}[1]{{\color{red}\textbf{[TODO: #1]}}}
+
+% Code listings: JSON and HCL, one shared style. Listings are floats so that a short listing is never split.
+\definecolor{hcmutnavy}{RGB}{3,43,145}
+\definecolor{hcmutazure}{RGB}{20,136,216}
+\definecolor{codegray}{RGB}{90,100,115}
+\definecolor{backcolour}{RGB}{247,248,250}
+\lstdefinelanguage{json}{
+  string=[s]{"}{"}, stringstyle=\color{hcmutazure}, comment=[l]{//}, morecomment=[s]{/*}{*/},
+  literate=*{:}{{{\color{codegray}:}}}{1}{,}{{{\color{codegray},}}}{1}
+    {\{}{{{\color{hcmutnavy}\{}}}{1}{\}}{{{\color{hcmutnavy}\}}}}{1}
+    {[}{{{\color{hcmutnavy}[}}}{1}{]}{{{\color{hcmutnavy}]}}}{1},
+}
+\lstdefinelanguage{hcl}{
+  morekeywords={resource,variable,module,output,locals,data,provider,terraform,validation,condition,error_message,true,false,null},
+  sensitive=true, morecomment=[l]{\#}, morecomment=[l]{//}, morestring=[b]",
+}
+\lstset{
+  backgroundcolor=\color{backcolour}, basicstyle=\ttfamily\footnotesize, keywordstyle=\color{hcmutnavy}\bfseries,
+  commentstyle=\color{codegray}\itshape, stringstyle=\color{hcmutazure}, showstringspaces=false, breaklines=true,
+  frame=single, rulecolor=\color{gray!35}, numbers=left, numbersep=8pt, xleftmargin=10pt, framexleftmargin=14pt,
+  numberstyle=\tiny\color{gray}, captionpos=b, float=htbp
+}
+\renewcommand{\lstlistlistingname}{List of Listings}

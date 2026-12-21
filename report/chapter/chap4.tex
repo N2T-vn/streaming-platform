@@ -1,0 +1,186 @@
+\section{Problem definition}\label{sec:problem-def}
+\subsection{Domain model}
+Figure~\ref{fig:domain} shows the entities of the problem. A \textbf{region} (province and district) contains
+\textbf{farms}. A farm has an owner or cooperative, a growing-area code, one weather station and one IoT gateway, and
+belongs to one \textbf{tenant}: the party allowed to see its data. A farm is divided into \textbf{blocks} (plots).
+Each block has an area, a soil type with its field capacity, wilting point and drainage, a \textbf{variety}, a sowing
+date and one soil sensor node. Farm \textbf{activities} such as irrigation or fertilising are recorded per block. A
+\textbf{season} gives the calendar and a variety gives the growth stages and the reference yield.
+
+In the pilot, three farms are registered in Dong Thap: DT-TMU-01 (7 blocks, 7.5~ha), DT-CLA-02 (7 blocks, 12.0~ha)
+and DT-LVO-03 (6 blocks, 9.9~ha). The first two send data through their own gateway; the third is registered without
+sensors, as many real farms would be.
+
+\reportfigure[0.92\linewidth]{image/domain-model.png}{Domain model of a sesame growing region.}{fig:domain}{}
+
+\subsection{Users and what each may see}
+Table~\ref{tab:users} lists the users. The target design gives every farm user an account bound to one tenant; this
+specialized project gives operators access to farm views and the regional preview through the SSM tunnel
+(Section~\ref{sec:impl-web}).
+
+\begin{table}[htbp]\centering\small
+\caption{User roles and intended access.}\label{tab:users}
+\begin{tabularx}{\textwidth}{lYY}
+\hline
+User & Needs & Sees \\
+\hline
+Farm owner / caretaker & live soil and weather of own plots, alerts, crop stage, activity log & own farm only \\
+Cooperative manager & the same, for member farms & farms of the cooperative \\
+Provincial authority & planted area, varieties, season progress, expected harvest, share at risk, alerts by type & region aggregates \\
+Public & general information on the sesame region & regional aggregates approved for release \\
+Operators & pipeline health, data quality, latency, cost & farm views, regional preview and diagnostics via SSM \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Functional requirements}
+\begin{enumerate}[label=FR\arabic*]
+  \item Accept readings only from authenticated farm gateways.
+  \item A gateway may publish only for its own farm; a message that claims another farm is rejected.
+  \item Keep the raw history so that every result can be recomputed.
+  \item Remove duplicates; flag out-of-range measurements; quarantine structurally invalid messages.
+  \item Compute hourly metrics per block with the crop stage, and raise \emph{drought at flowering} and
+        \emph{waterlogging} alerts.
+  \item Show each farm its live readings.
+  \item Publish a daily region summary only when enough farms contribute and no single farm dominates.
+  \item Create and destroy the whole deployment from code.
+\end{enumerate}
+
+\subsection{Non-functional requirements}
+The non-functional requirements are design targets. Chapter~\ref{chap:evaluation} reports how far the experiments
+of this phase verify them (Table~\ref{tab:scope}).
+\begin{enumerate}[label=NFR\arabic*]
+  \item \textbf{No silent loss:} every message acknowledged by the platform ends up in the lakehouse (cleaned or
+        quarantined) or in an error store.
+  \item \textbf{Isolation:} no data of one farm reach another farm's tables or the public summary as farm-level data.
+  \item \textbf{Latency:} a reading reaches the raw (Bronze) table within one minute at the 95th percentile.
+  \item \textbf{Cost:} the hourly cost of each deployment is known in advance, and nothing runs between sessions.
+\end{enumerate}
+The load is small. A farm like DT-TMU-01 has 7 soil nodes and one weather station; at one reading every 15 minutes it
+sends 768 readings a day, about 0.009 messages per second. One hundred such farms send under 1 message per second and
+one thousand about 9. Correctness, isolation and cost therefore matter more than peak throughput.
+
+\section{Data requirements at the transmission boundary}\label{sec:data-requirements}
+\textbf{What to monitor and why.} The data follow from the two risks of Section~\ref{sec:bg-sesame}. \emph{Soil
+moisture} per block, compared with the block's drought and waterlogging thresholds, is the main signal: it drives
+both alerts, and its meaning depends on the crop stage, which follows from the sowing date and the variety. Soil
+temperature, electrical conductivity, battery voltage and signal strength come from the same node and show whether a
+reading can be trusted. \emph{Weather} per farm -- rain, air temperature, humidity, wind and solar radiation --
+explains changes in soil moisture and feeds the regional summary. \emph{Farm activities} such as irrigation,
+fertilising or spraying explain sudden changes and give the history the protocol and the assistant need.
+
+The platform is the \textbf{receiving} side: farms, or an external data provider, own the devices, and the platform
+defines the contract it accepts. Appendix~\ref{app:contract} gives the full contract; the field groups and the reason
+for each are:
+\begin{itemize}
+  \item \textbf{Identity:} \texttt{farm\_id}, \texttt{block\_id}, \texttt{node\_id} or \texttt{station\_id}. They route a
+        reading to its tenant and are checked against the trusted registry.
+  \item \textbf{Time:} the event time (\texttt{measured\_at}, \texttt{observed\_at} or \texttt{performed\_at}, ISO-8601
+        with time zone) for hourly windows and crop stage, and the send time (\texttt{sent\_at}) for latency.
+  \item \textbf{Deduplication and versioning:} a UUID \texttt{event\_id} and a \texttt{schema\_version}.
+  \item \textbf{Measurements with units and valid ranges:} soil moisture (\%), soil temperature (\textdegree C),
+        electrical conductivity (dS/m), battery (V) and signal strength (dBm); air temperature, humidity, rain in
+        the last 15 minutes (mm), wind speed and solar radiation.
+  \item \textbf{Activities:} irrigation, fertilising, spraying and others, with type-specific details.
+  \item \textbf{Added by the platform rather than by the device:} \texttt{ingest\_client\_id}, the identity of the
+        authenticated gateway, and \texttt{iot\_received\_at\_ms}, the time the platform received the message.
+\end{itemize}
+Messages are JSON in UTF-8 and are published with MQTT QoS 1 to the topic\\ \texttt{agristream/\{farm\_id\}/\{stream\}}. QoS 1
+means that duplicates are expected and must be removed by the platform.
+
+\section{Options for running the system}\label{sec:deploy-options}
+Four options were considered.
+\begin{enumerate}
+  \item \textbf{Self-hosted server.} Kafka, Spark and storage run on the lab's own machines, as similar workloads do
+        today. An MQTT broker for the farms must also be run and secured.
+  \item \textbf{Cloud with Apache Kafka on EC2.} AWS IoT Core receives the devices, a self-managed Kafka broker runs on
+        a virtual machine, Spark runs on EC2 and the lakehouse lives on Amazon S3.
+  \item \textbf{Cloud with Amazon MSK.} As option 2, but the broker is the managed Kafka service.
+  \item \textbf{Cloud-native streaming with Amazon Kinesis Data Streams.} IoT Core can write to Kinesis directly. The
+        option was not implemented: it replaces the Kafka API with a provider-specific one, open-source Spark needs an
+        external connector for it, and the ingestion job would have to be rewritten.
+\end{enumerate}
+Options 2 and 3 were both implemented and measured. Table~\ref{tab:options} summarises the comparison, with the cost
+figures of Section~\ref{sec:eval-cost}.
+
+\begin{table}[htbp]\centering\small
+\caption{Self-hosting versus the two cloud deployments for the AgriStream workload.}\label{tab:options}
+\begin{tabularx}{\textwidth}{lYYY}
+\hline
+Criterion & Self-hosted server & Cloud, Kafka on EC2 & Cloud, Amazon MSK \\
+\hline
+Upfront cost & hardware purchase & none & none \\
+Running cost & power, network, staff time & about 0.15 USD/h (list price) & about 0.24 USD/h (list price) \\
+Idle season & still paid for & destroyed, or stopped & destroyed only \\
+Device ingestion & own MQTT broker to run and secure & AWS IoT Core (managed) & AWS IoT Core (managed) \\
+Broker operations & everything & Kafka, TLS, SCRAM, upgrades by the team & patching and broker replacement by AWS \\
+Broker availability & single site & one broker & two brokers in two AZs \\
+Scaling & buy hardware & resize or add brokers by hand & add brokers or storage through the API \\
+Access control & own perimeter & IAM, VPC, security groups, Kafka SCRAM & IAM, VPC, security groups, SCRAM and IAM auth, KMS \\
+Data location & on premises & chosen AWS region & chosen AWS region \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Why the cloud fits this problem}\label{sec:why-cloud}
+The workload is small and seasonal: capacity is needed for a four-month season, so cloud resources can be created
+for the season and destroyed afterwards while the data stay in S3 at storage cost. Farms, cooperatives and the
+authority in different places reach one internet-facing endpoint, and IoT Core provides the device identities and
+per-farm policies that a self-run broker would otherwise need. More farms mean more partitions, brokers or a larger
+instance rather than new hardware, and IAM separates the role that may read the regional table from the roles that
+read farm data. The drawbacks are dependence on provider services, a recurring cost that grows with the region, and
+the cloud skills required. A self-hosted server remains reasonable when idle hardware already exists, the platform
+must run all year at a constant load, or the data may not leave the premises.
+
+\section{Design considerations}\label{sec:considerations}
+The following properties of the problem and of the chosen services shape the design:
+\begin{itemize}
+  \item The IoT Core Kafka action connects only with TLS (\texttt{SSL} or \texttt{SASL\_SSL}) and reaches a broker in
+        a VPC through a VPC destination, so the broker must offer an authenticated TLS listener.
+  \item MQTT QoS 1 and gateway retries create duplicates, and rural links create late data, so the stream must be deduplicated
+        and processed by event time.
+  \item Delta Lake on S3 is safe with one writer per table, which fixes how the jobs divide the tables.
+  \item A gateway can be misconfigured or compromised; the payload's claim of which farm it belongs to cannot be
+        trusted on its own.
+  \item With only a few farms, a regional figure can reveal a single farm; publication needs disclosure rules.
+  \item Brokers are billed per hour whether or not data flow, so the deployment must be easy to create and destroy.
+\end{itemize}
+
+\section{Design alternatives}\label{sec:alternatives}
+Each part of the data path had more than one reasonable design. Table~\ref{tab:alternatives} lists the
+alternatives, the choice and the reason for it.
+
+\begin{table}[htbp]\centering\small
+\caption{Alternatives for each part of the platform and the reason for the choice.}\label{tab:alternatives}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{2.6cm}Y}
+\hline
+Part & Alternatives & Choice & Reason \\
+\hline
+Device ingestion & own MQTT broker (e.g.\ Mosquitto) on a VM; AWS IoT Core & AWS IoT Core & managed X.509 identities, a per-farm policy based on the thing name, and rules that add the authenticated client ID and forward to Kafka; no broker to run or secure \\
+Transport & Apache Kafka on EC2; Amazon MSK; Amazon Kinesis Data Streams & Kafka on EC2 and MSK (both built) & the Kafka API keeps the open-source Spark connector, a replayable log and the same code locally and in the cloud (Section~\ref{sec:deploy-options}) \\
+Processing & Spark Structured Streaming on EC2; Amazon EMR; Apache Flink & Spark on one EC2 instance in Docker & one engine for the streaming and the batch jobs; the same containers run on a laptop; the pilot load does not justify a cluster billed per node \\
+Storage model & data warehouse; data lake of plain files; lakehouse & lakehouse on Amazon S3 & raw data kept for replay, ACID tables for the stream and the batch jobs, storage billed by volume (Section~\ref{sec:bg-storage}) \\
+Table format & Delta Lake; Apache Iceberg; Apache Hudi & Delta Lake & native in Spark, idempotent appends per micro-batch, and readable without Spark (delta-rs) by the web backend and the assistant \\
+Deduplication & no deduplication; streaming deduplication with an event-time watermark; a MERGE against Silver & streaming deduplication on \texttt{topic:event\_id} with a 2-hour event-time watermark (Section~\ref{sec:impl-processing}) & removes QoS~1 retries inside the stream, before Silver is written; a MERGE would read Silver in every micro-batch \\
+Live dashboard & poll the lakehouse; a second Kafka consumer with Server-Sent Events & Kafka consumer with SSE & shows the stream within seconds instead of after the Silver micro-batch, with its own checks before broadcasting \\
+Deployment & manual setup in the console; Terraform & Terraform from AWS CloudShell & identical, repeatable stacks that are destroyed between sessions; no long-lived access keys \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Proposed solution overview}\label{sec:solution-overview}
+Figure~\ref{fig:architecture} shows the architecture. Farm gateways publish over MQTT/TLS to AWS IoT Core, which
+authenticates them with X.509 certificates and authorises each topic with a per-farm policy. Three rules, one per
+stream, add the authenticated client ID and the receive time and forward each message through a VPC destination to
+a Kafka broker. The broker is interchangeable: Apache Kafka on EC2 (option A) or Amazon MSK (option B).
+
+One EC2 instance runs the Spark jobs and the web backend in Docker. S1 copies the three topics into the Bronze table,
+S2 cleans them into Silver and Quarantine, B1 aggregates Silver into Gold, and B2 builds the regional table
+\texttt{region\_daily}. All tables are Delta tables on Amazon S3, reached through an S3 gateway endpoint. The web
+backend is a second Kafka consumer for live data and reads the lakehouse for everything else. The whole stack is
+created and destroyed with Terraform from AWS CloudShell. Chapter~\ref{chap:evaluation} compares the two broker
+options.
+
+\reportfigure[\linewidth]{image/architecture.png}{AgriStream on AWS. The Kafka broker is either Apache Kafka on EC2
+(option A) or Amazon MSK (option B), with a shared processing and storage design.}{fig:architecture}{}

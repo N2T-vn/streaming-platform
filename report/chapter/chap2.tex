@@ -1,0 +1,108 @@
+\section{Sesame cultivation}\label{sec:bg-sesame}
+\subsection{The crop and its growth stages}
+Sesame has a short cycle of about 70 to 80 days. In the Mekong Delta it is sown in the dry season after rice; the
+pilot uses the Dong Xuan 2025--2026 season in Dong Thap, from 25 November 2025 to 20 March 2026, with a sowing window
+from 1 to 20 December. The crop passes through five stages counted in days after sowing (DAS): germination,
+vegetative growth, flowering, capsule formation and ripening. The stage of each plot gives the context for every
+reading: the same soil moisture is harmless during ripening but damaging during flowering. Sesame is sensitive to
+drought during flowering and capsule filling, and to waterlogging at any stage, especially on poorly drained plots.
+These two risks define the alerts of Section~\ref{sec:impl-processing}.
+
+\subsection{Varieties in the pilot}
+Table~\ref{tab:varieties} lists the two varieties in the pilot reference data, taken from the team's compilation of
+Vietnamese sesame varieties~\cite{giong_me_2026}. The stage boundaries are assumptions for the simulated data.
+
+\begin{table}[htbp]\centering\small
+\caption{Sesame varieties in the pilot reference data.}\label{tab:varieties}
+\begin{tabularx}{\textwidth}{lYcccc}
+\hline
+Code & Name and origin & Growth (days) & Yield (t/ha) & Oil (\%) & Flowering (DAS) \\
+\hline
+DH-1 & Black sesame DH-1, IAS & 70--75 & 1.75--2.0 (alluvial) & 48.8 & 31--50 \\
+HLVD-78 & Black sesame HLVD.78, ASISOV & 78--80 & 1.51--1.6 & 53.5 & 34--54 \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Soil water thresholds}
+Two soil properties bound the water available to the plant: the \emph{field capacity} (FC), the moisture a
+well-drained soil holds after excess water has drained, and the \emph{wilting point} (WP), below which the plant can
+no longer extract water. For every plot the platform derives
+\begin{align*}
+\text{drought threshold} &= WP + 0.5\,(FC - WP),\\
+\text{waterlogging threshold} &= FC + 10 \text{ percentage points}.
+\end{align*}
+The drought threshold means that half of the available water is used up. For the alluvial plots of the pilot (FC
+38\%, WP 18\%) the thresholds are 28\% and 48\%. Both are simulation assumptions based on the cultivation guideline
+in the project references, not field-calibrated values.
+
+\section{Growing-zone management and data regulation in Vietnam}\label{sec:bg-regulation}
+Growing-area codes are regulated by the Law on Crop Production, Article 64, as amended~\cite{nd38_2026_crop}. A code
+identifies a growing zone, its crop and the responsible organisation; authorities use the codes for traceability and
+to meet export requirements~\cite{cantho_msvt,mae_msvt_dongthap}. For a zone, the authority wants to know the planted
+area, the crop and variety, the season progress, the expected yield and the risks. These items inform the proposed
+public summary. The current operator dashboard includes a regional preview (Section~\ref{sec:impl-web}).
+
+Under Article 2 of the Law on Personal Data Protection No.~91/2025/QH15, data are personal if they identify or
+help identify a specific person. Farm production records may fall within that definition when they can be linked
+to an identifiable individual. The law took effect on 1 January 2026 and is detailed by
+Decree~356/2025/ND-CP~\cite{law_pdp_2025,decree_356_2025}. The preview applies cohort-level publication checks.
+Per-user access controls and checks on the contributors to each statistic are planned.
+
+\section{IoT data acquisition}
+A sensor node measures soil or weather values and sends them to a \emph{gateway} on the farm, which forwards them to
+the platform. MQTT is the usual protocol for this step: clients publish to hierarchical topics on a broker and choose
+a quality of service (QoS)~\cite{mqtt311}. QoS 0 delivers at most once, QoS 1 at least once (so duplicates are
+possible) and QoS 2 exactly once at a higher cost. Clients authenticate with X.509 certificates over TLS. The
+platform gives each \emph{farm} one gateway identity instead of one per sensor: a farm is the unit of ownership,
+and one identity per farm keeps the number of certificates small.
+
+AWS IoT Core is a managed MQTT broker. It keeps a registry of devices (\emph{things}) and their certificates,
+authorises each connection with an \emph{IoT policy} that may contain policy variables such as the name of the
+connected thing, and routes messages with a \emph{rules engine}: an SQL statement selects messages and an action
+forwards them, for example to an Apache Kafka cluster~\cite{aws_iot_kafka_action}.
+
+\section{Distributed log and stream processing}
+Apache Kafka is a distributed, replicated log~\cite{kreps2011kafka}. Producers append records to a \emph{topic}
+divided into \emph{partitions}; a record \emph{key} decides the partition, so records with the same key stay in
+order. Each record has an \emph{offset}; consumers in a \emph{consumer group} share the partitions and remember their
+offsets. Records are kept for a configurable retention time whether or not they have been read, and partitions are
+replicated across brokers.
+
+Apache Spark Structured Streaming processes an unbounded input as a series of micro-batches~\cite{armbrust2018structured}.
+It stores its progress in a \emph{checkpoint} and can then resume after a failure. It distinguishes the \emph{event
+time} at which something happened from the \emph{processing time} at which it is seen; a \emph{watermark} bounds
+how late an event may arrive and still be considered. With a
+replayable source such as Kafka and an idempotent sink, each record can affect the output exactly once even though
+it is delivered at least once.
+
+\section{Data storage: warehouse, lake and lakehouse}\label{sec:bg-storage}
+Table~\ref{tab:storage} compares the three common designs for analytical storage. A \emph{lakehouse} adds a
+transactional table format to cheap object storage~\cite{armbrust2021lakehouse}. Delta Lake keeps a transaction log
+next to Parquet files on Amazon S3 and gives ACID commits, schema enforcement and time travel~\cite{armbrust2020delta}.
+On S3, Delta Lake is safe when each table has a single writer. Tables are usually organised in \emph{medallion}
+layers: Bronze for raw data, Silver for cleaned data and Gold for aggregates.
+
+\begin{table}[htbp]\centering\small
+\caption{Data warehouse, data lake and lakehouse.}\label{tab:storage}
+\begin{tabularx}{\textwidth}{lYYY}
+\hline
+& Data warehouse & Data lake & Lakehouse (Delta Lake) \\
+\hline
+Schema & on write, fixed & on read & enforced, can evolve \\
+Storage cost & high, coupled to compute & low (object storage) & low (object storage) \\
+Transactions & yes & no & yes (ACID log) \\
+Raw data kept & usually not & yes & yes (Bronze) \\
+Streaming writes & limited & many small files & supported, idempotent \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Cloud computing}
+Cloud providers offer infrastructure (virtual machines, networks, disks), platforms and fully managed services. With
+a managed service the provider operates the software -- patching, replacing failed nodes, scaling -- while the
+customer configures and pays for it; this division of work is the shared responsibility model. Resources are billed
+per hour or per request, so capacity that is no longer needed can be released, in contrast with hardware that is
+bought once. A region contains several isolated availability zones (AZs). Infrastructure as Code (IaC) tools such as
+Terraform describe all resources in files and create or destroy them with one command, which makes deployments
+repeatable.

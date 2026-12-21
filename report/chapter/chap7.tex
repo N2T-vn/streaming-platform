@@ -1,0 +1,85 @@
+\section{Conclusion}
+This project designed, built and evaluated AgriStream, a cloud platform that receives sensor and farm-activity
+streams from small sesame farms, stores them in a lakehouse with farm and tenant labels, derives hourly agronomic
+indicators and alerts, and prepares a regional preview with cohort-level checks. The three questions of
+Section~\ref{sec:problem} are answered as follows.
+
+\textbf{What data must cross the boundary.} The producer contract defines three JSON streams over MQTT with
+QoS 1. The contract specifies registry IDs, event time, an optional send time, a UUID, a schema version, and
+measurement units and ranges (Appendix~\ref{app:contract}).
+
+\textbf{Delivery and provenance.} In four 60-second runs at 5 messages per second, the verifier found all 1,200
+acknowledged scenario IDs in Bronze and classified them as Silver or Quarantine. It recorded zero silent losses.
+In the two security runs, IoT Core refused both tested probes and the verifier classified 34 of 34 and 20 of 20
+provenance mismatches as Quarantine (Chapter~\ref{chap:evaluation}).
+
+\textbf{Cloud deployment.} Both broker deployments met the Bronze latency target in the tested runs.
+The estimated on-demand rates were 0.15~USD/h for Kafka on EC2 and 0.24~USD/h for Amazon MSK. MSK uses two
+managed brokers in separate availability zones. Spark EC2 showed the highest peak sampled CPU utilisation and
+is the first candidate for a sustained-load experiment.
+
+\section{Limitations}\label{sec:limitations}
+\begin{itemize}
+  \item Data are synthetic and devices simulated; agronomic thresholds are assumptions, not field-calibrated values.
+  \item The cloud evaluation consists of four 60-second runs in one region with two farm gateways and events that
+        arrive on time.
+        Late events, duplicates across micro-batches, restarts of the jobs, sustained load and failures of the
+        broker, the processing instance or S3 were not tested (Table~\ref{tab:scope}).
+  \item The fixed two-hour event-time watermark of S2 may exclude valid events that arrive much later than the
+        rest of the stream, for example after a long network interruption or when a farm activity is recorded long
+        after it was performed. Such records remain in Bronze once ingested, but no automatic reconciliation brings
+        them into Silver yet.
+  \item The S2 deduplication key assumes event IDs are unique across farms. Reusing an event ID across farms
+        can suppress a valid record. The evaluation did not test how the IoT rule handles a payload that already
+        contains \texttt{ingest\_client\_id}.
+  \item Kafka on EC2 runs a single broker; the MSK deployment has two brokers in two availability zones, but its
+        failover was not tested. The processing tier is a single burstable instance without high availability.
+  \item The regional view applies cohort-level disclosure checks. Per-user dashboard authorization and
+        metric-level contributor checks remain future work. The current dashboard is reached through an operator tunnel.
+  \item The AI assistant is a command-line prototype checked by unit tests and a functional run, not evaluated
+        systematically; soil-moisture forecasting exists as a design only.
+\end{itemize}
+
+\section{Plan for the next phase}\label{sec:plan}
+The specialized project is the first phase of the graduation thesis. The next phase will carry out the following
+work.
+
+\begin{enumerate}
+  \item \textbf{Complete the web application.} Add accounts so that each farm user logs in and sees only the own
+        farm, with the tenant checked by the API on every request; keep the public regional page without login; and
+        add the features the users still lack, such as alert notifications, history views of each block and the
+        entry of farm activities. The public summary will require contributor checks for each published statistic.
+  \item \textbf{Integrate the AI chatbot into the web application.} Move the command-line assistant of
+        Section~\ref{sec:impl-chatbot} into a chat view for logged-in users, with the tenant taken from the login, and
+        evaluate it on a fixed set of questions. The current assistant calls an external LLM API; it was chosen to
+        show that natural-language access to the platform is feasible. Two approaches will be considered for the
+        thesis: (a) keep the external API and improve the existing assistant, or (b) fine-tune an existing
+        open-weight model for the agricultural domain and deploy it on infrastructure the team manages. Fine-tuning
+        and self-hosting are separate changes -- the first affects what the model knows and how it answers, the second
+        where it runs and who controls it -- so their effects will be assessed separately where possible. Both
+        approaches keep the tenant-scoped, read-only tools, so tenant isolation stays independent of the model.
+
+        The API-based implementation serves as the baseline. The comparison will cover answer accuracy and
+        agricultural relevance, tool-calling capability and response reliability, inference latency, training and
+        operational costs, computational resource requirements, data privacy and control, vendor dependence, and
+        deployment and maintenance complexity. Fine-tuning has not been implemented or evaluated, and no outcome is
+        assumed: the aim is to decide, from experimental evidence, which approach better suits the long-term
+        development of AgriStream. This study supports the platform and does not shift the focus of the thesis away
+        from cloud computing and data streaming.
+  \item \textbf{Propose an integration with smart irrigation devices.} As a proposal only, design how the platform
+        could control field equipment such as irrigation valves or pumps remotely. A possible scenario: a farm user
+        logs in and asks the chatbot about the own growing zone; the chatbot finds a block whose soil moisture is
+        below the drought threshold during flowering and suggests irrigating it; the user reviews and approves the
+        suggestion; the platform then sends the command to the irrigation controller of that farm, which starts
+        watering and reports back, and the action is recorded as a farm activity. The proposal keeps a person in
+        the loop -- the chatbot can only suggest, never act alone -- and limits every command to the user's own
+        farm, for example through the same per-farm device identities and policies used for ingestion.
+  \item \textbf{Improve streaming reliability and data completeness.} Evaluate alternative watermark and
+        deduplication strategies, including a key that contains the farm, reconcile events that arrive too late for the
+        stream, check that a payload cannot affect the trusted metadata added by IoT Core, and test recovery from
+        network interruptions, broker failures (including MSK failover) and restarts of the processing instance.
+        Extend the verifier to check mutually exclusive output tables and the expected farm, tenant and topic.
+  \item \textbf{Improve and optimise the cloud cost.} Read the actual bill, size the processing instance to the
+        load, run the stack only when it is needed, and compare cheaper options for the components that dominate the
+        hourly cost.
+\end{enumerate}
