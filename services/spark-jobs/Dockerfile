@@ -1,4 +1,6 @@
-FROM apache/spark:3.5.3-python3
+# Java 17: aws-msk-iam-auth 2.3.x (S1 on Amazon MSK with IAM auth) is compiled for Java 17;
+# the default 3.5.3-python3 image runs Java 11 and fails with UnsupportedClassVersionError.
+FROM apache/spark:3.5.3-java17-python3
 
 USER root
 WORKDIR /opt/project
