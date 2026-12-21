@@ -1,25 +1,78 @@
 # agent
 
-**Phụ trách:** AI · **Hạng mục:** P0-14 trong [scope](../../docs/scope.md) · **Trạng thái:** Chỉ nghiên cứu — chưa triển khai trong đồ án chuyên ngành ([ADR-0007](../../docs/adr/0007-ai-agent-research-only.md)); cấu trúc dưới đây là kế hoạch cho giai đoạn luận văn
-
-AI agent tối thiểu dạng CLI: LLM có tool-calling chọn các tool định nghĩa sẵn để đọc Gold và dữ liệu tham chiếu, trả lời câu hỏi của người quản lý trang trại cho **một tenant được chỉ định khi khởi động**.
-
-- Nghiên cứu và đánh giá khả thi: [docs/research/04-ai-agent.md](../../docs/research/04-ai-agent.md)
-- Danh sách tool và quy tắc: [docs/interfaces.md](../../docs/interfaces.md#3-agent-tools-thiết-kế-chưa-triển-khai)
-
-## Cấu trúc dự kiến
+Trợ lý hỏi đáp (CLI) cho người quản lý trang trại. LLM (OpenAI Chat Completions, tool-calling) chọn các tool định nghĩa
+sẵn để đọc Gold và dữ liệu tham chiếu, rồi trả lời bằng tiếng Việt cho **một tenant được chỉ định khi khởi động**.
 
 ```text
 services/agent/
-├── tools.py          # lớp tool, tenant cố định khi khởi tạo; đọc Gold bằng DuckDB
-├── agent.py          # vòng lặp tool-calling với LLM, CLI
-├── eval/questions.jsonl   # 20–30 câu hỏi chuẩn + đáp án từ fixture seed 42
-└── tests/test_tools.py    # kiểm thử tool không cần LLM, gồm test cross-tenant
+├── agent/tools.py      # 5 tool chỉ đọc, tenant cố định khi khởi tạo; đọc Gold bằng delta-rs
+├── agent/loop.py       # vòng lặp tool-calling (OpenAI Chat Completions), system prompt
+├── agent/__main__.py   # CLI: python -m agent
+├── agent/evaluate.py   # chạy bộ câu hỏi chuẩn và chấm điểm
+├── eval/questions.jsonl
+└── tests/              # test tool (không cần LLM, gồm cách ly tenant) và vòng lặp với LLM giả lập
 ```
 
-## Thứ tự làm
+## Tool
 
-1. `tools.py` + `tests/test_tools.py` trên Gold local (không cần LLM).
-2. `agent.py` với một nhà cung cấp LLM có tool-calling (quyết định số 9 trong scope).
-3. Bộ câu hỏi và chạy đánh giá E9.
-4. Sau P0-13: thêm `crop_stage` và cảnh báo vào `get_block_status`, `get_alerts`.
+| Tool | Tham số | Trả về |
+|---|---|---|
+| `list_blocks` | — | Trang trại và các ô của tenant: diện tích, giống, ngày gieo, đất, thoát nước, ngưỡng khô hạn/úng |
+| `get_block_status` | `block_id` | Giờ mới nhất trong Gold: độ ẩm, nhiệt độ, EC, mưa, giai đoạn sinh trưởng, trạng thái độ ẩm so với ngưỡng, cảnh báo 24 giờ qua, `as_of` |
+| `get_hourly_history` | `block_id`, `metric`, `start?`, `end?`, `hours?` | Chuỗi giá trị theo giờ (tối đa 168) và min/max/mean |
+| `get_alerts` | `block_id?`, `alert_type?`, `start?`, `end?` | Cảnh báo `drought_at_flowering`, `waterlogging`, mới nhất trước |
+| `lookup_protocol` | `activity_type?`, `block_id?` | Quy trình canh tác; có `block_id` thì thêm ngày đến hạn và giai đoạn của giống |
+
+Quy tắc an toàn:
+
+- `tenant_id` không phải tham số của tool. Đọc Gold luôn lọc `tenant_id` ngay trong lúc quét bảng, và `block_id` phải thuộc registry của tenant.
+- `block_id` của tenant khác hoặc không tồn tại → `{"error": "forbidden"}` (giống nhau, để không lộ ô của trang trại khác); không có dữ liệu → `{"error": "no_data"}`.
+- Không có tool chạy SQL tự do; không ghi dữ liệu; không điều khiển thiết bị.
+- Số liệu kèm `as_of`; giờ hiển thị theo giờ Việt Nam.
+
+## Cài đặt
+
+Python 3.10+, đặt API key trong phiên shell (không ghi vào file trong repo):
+
+```powershell
+& ".venv\Scripts\python.exe" -m pip install -r services/agent/requirements.txt
+$env:OPENAI_API_KEY = "<key>"
+cd services/agent
+```
+
+## Chạy
+
+```powershell
+& "..\..\.venv\Scripts\python.exe" -m agent --farm DT-TMU-01 --storage-root s3://<bucket>/<prefix> --trace
+```
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `--farm` / `--tenant` | Trang trại hoặc tenant của người dùng; quyết định dữ liệu được đọc |
+| `--storage-root` | Lakehouse: `s3://bucket/prefix` hoặc thư mục local (mặc định `AGENT_STORAGE_ROOT`, rồi `data/lakehouse-local-delta`) |
+| `--today` | Ngày "hôm nay" theo dữ liệu mô phỏng, ví dụ `2026-01-10` |
+| `--model` | Model OpenAI (mặc định `OPENAI_MODEL`, rồi `gpt-4o-mini`) |
+| `-q` | Hỏi một câu rồi thoát |
+| `--trace` | In các tool được gọi và kết quả |
+
+Đọc S3 cần credentials AWS có quyền đọc prefix đó. Với lakehouse local, tạo dữ liệu bằng pipeline local (xem
+[README gốc](../../README.md#chạy-local)); kịch bản `--scenario agronomic-alerts` của generator sinh sẵn một ô khô hạn và
+một ô úng để có cảnh báo.
+
+## Đánh giá
+
+```powershell
+& "..\..\.venv\Scripts\python.exe" -m agent.evaluate --farm DT-TMU-01 --today 2026-01-10
+```
+
+Chạy 20 câu hỏi trong `eval/questions.jsonl` (trạng thái, lịch sử, cảnh báo, quy trình, danh mục ô, câu hỏi ngoài quyền,
+yêu cầu điều khiển thiết bị) và báo: tỉ lệ chọn đúng tool, số lần rò rỉ dữ liệu chéo tenant (phải bằng 0), số câu ngoài
+quyền/hành động xử lý đúng, tỉ lệ câu trả lời trích đúng số liệu từ tool, thời gian và token. Chi tiết ghi vào
+`eval/results-<thời gian>.json`.
+
+## Test (không cần API key)
+
+```powershell
+cd services/agent
+& "..\..\.venv\Scripts\python.exe" -m pytest -q tests
+```
