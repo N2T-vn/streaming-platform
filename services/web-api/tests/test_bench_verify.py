@@ -80,3 +80,42 @@ def test_json_files_round_trip(tmp_path):
     assert read_json(str(path), "ap-southeast-1")["label"] == "t"
     write_json(str(tmp_path / "out.json"), {"x": 1}, "ap-southeast-1")
     assert json.loads((tmp_path / "out.json").read_text()) == {"x": 1}
+
+
+def test_read_json_through_pyarrow_fs(tmp_path, monkeypatch):
+    # pyarrow streams auto-decompress ".gz" unless compression=None; the manifest must still parse.
+    from pyarrow import fs
+
+    import app.bench_verify as bv
+
+    monkeypatch.setattr(bv, "_s3", lambda region: fs.LocalFileSystem())
+    path = tmp_path / "m.json.gz"
+    path.write_bytes(gzip.compress(json.dumps(MANIFEST).encode()))
+    assert bv.read_json(f"s3://{path}", "ap-southeast-1")["label"] == "t"
+    out = tmp_path / "v.json"
+    bv.write_json(f"s3://{out}", {"ok": 1}, "ap-southeast-1")
+    assert bv.read_json(f"s3://{out}", "ap-southeast-1") == {"ok": 1}
+
+
+def test_check_refuses_unreadable_bronze(tmp_path):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="Bronze table not readable"):
+        check(Lakehouse(str(tmp_path / "empty")), MANIFEST)
+
+
+def test_empty_aws_keys_are_dropped(monkeypatch):
+    import os
+
+    from app.lakehouse import storage_options
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", " ")
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-1")
+    assert storage_options("s3://bucket/prefix") == {"AWS_REGION": "ap-southeast-1"}
+    assert "AWS_ACCESS_KEY_ID" not in os.environ and "AWS_SECRET_ACCESS_KEY" not in os.environ
+
+
+def test_quick_check_waits_for_missing_bronze(tmp_path):
+    result = check(Lakehouse(str(tmp_path / "empty")), MANIFEST, quick=True)
+    assert result["bronze_found"] == 0 and result["processed"] == 0 and "bronze_error" in result

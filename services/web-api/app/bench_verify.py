@@ -47,9 +47,10 @@ def read_json(uri: str, region: str) -> Any:
         with open(uri, "rb") as handle:
             data = handle.read()
     else:
-        with _s3(region).open_input_stream(_split(uri)) as stream:
+        # compression=None: pyarrow would otherwise auto-decompress ".gz" keys ("detect").
+        with _s3(region).open_input_stream(_split(uri), compression=None) as stream:
             data = stream.read()
-    if uri.endswith(".gz"):
+    if data[:2] == b"\x1f\x8b":  # gzip magic, whatever the key suffix
         data = gzip.decompress(data)
     return json.loads(data)
 
@@ -60,7 +61,7 @@ def write_json(uri: str, value: Any, region: str) -> None:
         with open(uri, "wb") as handle:
             handle.write(body)
         return
-    with _s3(region).open_output_stream(_split(uri)) as stream:
+    with _s3(region).open_output_stream(_split(uri), compression=None) as stream:
         stream.write(body)
 
 
@@ -109,6 +110,15 @@ def check(lake: Lakehouse, manifest: dict, quick: bool = False) -> dict:
     ids = set(events["id"])
     since = datetime.fromisoformat(manifest["started_at"]).astimezone(timezone.utc) - timedelta(minutes=10)
     lake.refresh()
+    if lake.table("bronze") is None:
+        reason = lake.errors.get("bronze", "not a Delta table (yet)")
+        if quick:  # while waiting for the pipeline: nothing arrived yet, keep polling
+            return {"checked_at": datetime.now(timezone.utc).isoformat(), "events": int(len(events)),
+                    "bronze_found": 0, "processed": 0, "missing": int((events["expect"] != "denied").sum()),
+                    "bronze_error": reason}
+        # Never report a table we cannot read as lost events.
+        raise RuntimeError(f"Bronze table not readable at {lake.paths['bronze']}: "
+                           f"{lake.errors.get('bronze', 'not a Delta table (yet)')}")
 
     bronze = lake.read("bronze", ["topic", "event_id", "kafka_timestamp", "ingested_at", "raw_value"],
                        since=since, time_column="ingested_at")

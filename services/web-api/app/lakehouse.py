@@ -45,9 +45,20 @@ def resolve_root(value: str) -> str:
     return str(path.resolve())
 
 
+def drop_empty_aws_keys() -> None:
+    """docker compose passes unset keys as "" (AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}). delta-rs then uses
+    the empty static key instead of the EC2 instance role and every table looks absent, so remove them."""
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        if name in os.environ and not os.environ[name].strip():
+            del os.environ[name]
+
+
 def storage_options(root: str) -> dict[str, str]:
     # Credentials: AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY locally, the instance role on EC2.
-    return {"AWS_REGION": os.getenv("AWS_REGION", "ap-southeast-1")} if root.startswith("s3://") else {}
+    if not root.startswith("s3://"):
+        return {}
+    drop_empty_aws_keys()
+    return {"AWS_REGION": os.getenv("AWS_REGION", "ap-southeast-1")}
 
 
 def table_paths(root: str) -> dict[str, str]:
@@ -115,6 +126,7 @@ class Lakehouse:
         self.options = storage_options(root)
         self.paths = table_paths(root)
         self._tables: dict[str, DeltaTable] = {}
+        self.errors: dict[str, str] = {}  # last open/refresh error per table
         self._cache: OrderedDict[tuple, pd.DataFrame] = OrderedDict()
         self._cache_entries = cache_entries
         self._lock = threading.RLock()
@@ -130,8 +142,11 @@ class Lakehouse:
                         table.update_incremental()
                     elif DeltaTable.is_deltatable(path, storage_options=self.options):
                         self._tables[name] = DeltaTable(path, storage_options=self.options)
-                except Exception:  # table replaced or log unreadable: reopen next time
+                except Exception as error:  # table replaced or log unreadable: reopen next time
                     self._tables.pop(name, None)
+                    self.errors[name] = f"{type(error).__name__}: {error}"[:500]
+                else:
+                    self.errors.pop(name, None)
 
     def table(self, name: str) -> DeltaTable | None:
         return self._tables.get(name)
